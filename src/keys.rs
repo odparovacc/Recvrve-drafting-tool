@@ -90,6 +90,8 @@ pub enum Action {
     /// Show the next tab.
     NextTab,
     TabToNewWindow,
+    /// Type a new name for the active tab.
+    RenameTab,
     /// Open a save file / the merge panel / the Export menu.
     Load,
     Merge,
@@ -153,6 +155,7 @@ impl Action {
             NewTab,
             NextTab,
             TabToNewWindow,
+            RenameTab,
             Load,
             Merge,
             Export,
@@ -215,6 +218,7 @@ impl Action {
             NewTab => "new-tab".into(),
             NextTab => "next-tab".into(),
             TabToNewWindow => "tab-new-window".into(),
+            RenameTab => "rename-tab".into(),
             Load => "load".into(),
             Merge => "merge".into(),
             Export => "export".into(),
@@ -300,6 +304,7 @@ impl Action {
             NewTab => "Open a new tab".into(),
             NextTab => "Show the next tab".into(),
             TabToNewWindow => "Move the active tab to a new window".into(),
+            RenameTab => "Rename the active tab".into(),
             Load => "Load a save file".into(),
             Merge => "Merge save files".into(),
             Export => "Open the Export menu".into(),
@@ -360,6 +365,7 @@ impl Action {
             NewTab => vec!["Ctrl+T".into()],
             NextTab => vec!["Alt+Backquote".into()],
             TabToNewWindow => vec!["Ctrl+Shift+N".into()],
+            RenameTab => vec!["F2".into()],
             Load => vec!["Ctrl+L".into()],
             Merge => vec!["Ctrl+Shift+M".into()],
             Export => vec!["Ctrl+Shift+E".into()],
@@ -1359,7 +1365,7 @@ mod tests {
                 assert!(seen.insert(combo.clone()), "{combo} twice");
             }
         }
-        assert_eq!(Action::all().len(), 64);
+        assert_eq!(Action::all().len(), 65);
         assert_eq!(
             binds.action_for(&c("Ctrl+Shift+Backslash")),
             Some(Action::ToggleSandbox)
@@ -1386,6 +1392,7 @@ mod tests {
             Some(Action::TabToNewWindow)
         );
         assert_eq!(binds.action_for(&c("F1")), Some(Action::Help));
+        assert_eq!(binds.action_for(&c("F2")), Some(Action::RenameTab));
         // Ctrl+W sets the value, Ctrl+Shift+W empties.
         assert_eq!(binds.action_for(&c("Ctrl+W")), Some(Action::SetValue));
         assert_eq!(

@@ -32,6 +32,9 @@ pub struct Entry {
     pub id: u64,
     /// The tab's name when it was saved.
     pub name: String,
+    /// The name the user gave the tab, if any (older sessions have none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_name: Option<String>,
     /// The file the tab was loaded from or saved to.
     pub source: Option<PathBuf>,
     /// Whether the tab had changes its file doesn't have.
@@ -264,6 +267,7 @@ mod tests {
         let entry = |id: u64| Entry {
             id,
             name: format!("Draft {id}"),
+            custom_name: None,
             source: None,
             dirty: true,
         };
@@ -302,13 +306,15 @@ mod tests {
             tabs: vec![
                 Entry {
                     id: 4,
-                    name: "G2 vs Fnatic".into(),
+                    name: "Worlds prep".into(),
+                    custom_name: Some("Worlds prep".into()),
                     source: Some("saves/a.dts".into()),
                     dirty: true,
                 },
                 Entry {
                     id: 5,
                     name: "Draft 2".into(),
+                    custom_name: None,
                     source: None,
                     dirty: true,
                 },
@@ -328,6 +334,11 @@ mod tests {
         assert_eq!(found.tabs.len(), 1);
         assert_eq!(found.tabs[0].entry, manifest.tabs[0]);
         assert_eq!(found.tabs[0].bytes, b"tree");
+        // A list written before tabs could be renamed still reads.
+        let old: Entry =
+            serde_json::from_str(r#"{"id":1,"name":"Draft 1","source":null,"dirty":false}"#)
+                .unwrap();
+        assert_eq!(old.custom_name, None);
         discard(&found);
         assert!(!dead.exists());
         assert!(running.dir.exists());

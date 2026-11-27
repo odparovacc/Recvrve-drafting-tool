@@ -28,6 +28,9 @@ pub struct TabInfo {
     /// saved, or when the tab opened: the tab has unsaved changes while the tree hashes
     /// differently. `None` for a tree never saved as it is (a pasted one): always unsaved.
     pub baseline: Option<u64>,
+    /// The name the user gave the tab (see [`clean_name`]), which [`tab_name`] shows in
+    /// place of the automatic one.
+    pub custom_name: Option<String>,
     /// Name and unsaved state as last seen; kept up to date for the active tab while it is
     /// active, and frozen while it is parked.
     pub name: String,
@@ -39,7 +42,8 @@ impl TabInfo {
         TabInfo {
             id,
             number,
-            name: tab_name(tree, source.as_deref(), number),
+            name: tab_name(tree, source.as_deref(), number, None),
+            custom_name: None,
             source,
             baseline: Some(crate::save::content_hash(tree)),
             dirty: false,
@@ -52,9 +56,67 @@ impl TabInfo {
     }
 }
 
-/// A tab's name: the team names when one is set ("G2 vs Fnatic"), otherwise the file it
-/// came from, otherwise "Draft N".
-pub fn tab_name(tree: &DraftTree, source: Option<&Path>, number: usize) -> String {
+/// The longest name a tab can be given, in characters.
+pub const NAME_MAX: usize = 40;
+
+/// A name typed for a tab: control and bidi characters dropped, runs of whitespace made one
+/// space, trimmed and cut to [`NAME_MAX`]. `None` when nothing is left (the tab goes back
+/// to its automatic name).
+pub fn clean_name(raw: &str) -> Option<String> {
+    let kept: String = raw
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control() && !is_bidi(*c))
+        .collect();
+    let joined = kept
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cut: String = joined.chars().take(NAME_MAX).collect();
+    let cut = cut.trim_end().to_string();
+    (!cut.is_empty()).then_some(cut)
+}
+
+/// Characters that reorder the text around them.
+fn is_bidi(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// A file name (without extension) for a tab's name: characters Windows doesn't allow in
+/// file names become "_", and trailing dots and spaces go. `None` when nothing usable is
+/// left.
+pub fn file_stem(name: &str) -> Option<String> {
+    let stem: String = name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let stem = stem.trim().trim_end_matches(['.', ' ']).to_string();
+    // Names Windows keeps for devices.
+    let upper = stem.to_ascii_uppercase();
+    let base = upper.split('.').next().unwrap_or("");
+    let reserved = matches!(base, "CON" | "PRN" | "AUX" | "NUL")
+        || (base.len() == 4
+            && (base.starts_with("COM") || base.starts_with("LPT"))
+            && base.as_bytes()[3].is_ascii_digit());
+    (!stem.is_empty() && !stem.chars().all(|c| c == '_') && !reserved).then_some(stem)
+}
+
+/// A tab's name: the one the user gave it, otherwise the team names when one is set
+/// ("G2 vs Fnatic"), otherwise the file it came from, otherwise "Draft N".
+pub fn tab_name(
+    tree: &DraftTree,
+    source: Option<&Path>,
+    number: usize,
+    custom: Option<&str>,
+) -> String {
+    if let Some(custom) = custom {
+        return custom.to_string();
+    }
     let [blue, red] = tree.team_names();
     if !blue.is_empty() || !red.is_empty() {
         let or = |s: &String, default: &str| {
@@ -167,15 +229,47 @@ mod tests {
     #[test]
     fn names_come_from_teams_then_files() {
         let mut t = DraftTree::new();
-        assert_eq!(tab_name(&t, None, 3), "Draft 3");
+        assert_eq!(tab_name(&t, None, 3, None), "Draft 3");
         let file = Path::new("/x/saves/scrim-week2.dts");
-        assert_eq!(tab_name(&t, Some(file), 3), "scrim-week2");
+        assert_eq!(tab_name(&t, Some(file), 3, None), "scrim-week2");
         t.set_team_name(0, "G2");
-        assert_eq!(tab_name(&t, Some(file), 3), "G2 vs Red");
+        assert_eq!(tab_name(&t, Some(file), 3, None), "G2 vs Red");
         t.set_team_name(1, "Fnatic");
-        assert_eq!(tab_name(&t, None, 3), "G2 vs Fnatic");
+        assert_eq!(tab_name(&t, None, 3, None), "G2 vs Fnatic");
         t.set_team_name(0, "");
-        assert_eq!(tab_name(&t, None, 3), "Blue vs Fnatic");
+        assert_eq!(tab_name(&t, None, 3, None), "Blue vs Fnatic");
+        // A name the user gave wins over all of these.
+        assert_eq!(
+            tab_name(&t, Some(file), 3, Some("Worlds prep")),
+            "Worlds prep"
+        );
+    }
+
+    #[test]
+    fn typed_names_are_cleaned() {
+        assert_eq!(clean_name("  Worlds   prep \t"), Some("Worlds prep".into()));
+        assert_eq!(clean_name("a\u{0}b\u{202E}c\nd"), Some("abc d".into()));
+        assert_eq!(clean_name("   "), None);
+        assert_eq!(clean_name(""), None);
+        let long = "x".repeat(60);
+        assert_eq!(clean_name(&long).unwrap().chars().count(), NAME_MAX);
+        // Cutting doesn't leave a space at the end.
+        let spaced = format!("{} y", "x".repeat(NAME_MAX - 1));
+        assert_eq!(clean_name(&spaced), Some("x".repeat(NAME_MAX - 1)));
+    }
+
+    #[test]
+    fn file_stems_are_safe() {
+        assert_eq!(
+            file_stem("G2 vs T1: game 2?"),
+            Some("G2 vs T1_ game 2_".into())
+        );
+        assert_eq!(file_stem("a/b\\c"), Some("a_b_c".into()));
+        assert_eq!(file_stem("draft..."), Some("draft".into()));
+        assert_eq!(file_stem("???"), None);
+        assert_eq!(file_stem("con"), None);
+        assert_eq!(file_stem("COM1"), None);
+        assert_eq!(file_stem("Console"), Some("Console".into()));
     }
 
     #[test]

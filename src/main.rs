@@ -1590,30 +1590,41 @@ fn App() -> Element {
     };
     // Opens `p` in a new tab at the end of the strip and shows it. `baseline` is the
     // content hash it was saved with (`None`: the tree as it is now).
-    let mut open_tab =
-        move |p: tabs::Parked, source: Option<PathBuf>, baseline: Option<Option<u64>>| {
-            if versus_holds(*active_tab.peek()) {
-                show_notice("Leave the versus room first: its draft goes into this tab.".into());
-                return;
-            }
-            let id = windows::next_tab_id();
-            let number = windows::next_tab_number();
-            let mut info = tabs::TabInfo::new(id, number, &p.tree, source);
-            if let Some(b) = baseline {
-                info.dirty = b != info.baseline;
-                info.baseline = b;
-            }
-            tab_list.write().push(info);
-            let current = *active_tab.peek();
-            let old = park_active();
-            parked.write().insert(current, old);
-            show_parked(p);
-            active_tab.set(id);
-        };
+    let mut open_tab = move |p: tabs::Parked,
+                             source: Option<PathBuf>,
+                             baseline: Option<Option<u64>>,
+                             custom_name: Option<String>| {
+        if versus_holds(*active_tab.peek()) {
+            show_notice("Leave the versus room first: its draft goes into this tab.".into());
+            return;
+        }
+        let id = windows::next_tab_id();
+        let number = windows::next_tab_number();
+        let mut info = tabs::TabInfo::new(id, number, &p.tree, source);
+        if custom_name.is_some() {
+            info.name = tabs::tab_name(&p.tree, None, number, custom_name.as_deref());
+            info.custom_name = custom_name;
+        }
+        if let Some(b) = baseline {
+            info.dirty = b != info.baseline;
+            info.baseline = b;
+        }
+        tab_list.write().push(info);
+        let current = *active_tab.peek();
+        let old = park_active();
+        parked.write().insert(current, old);
+        show_parked(p);
+        active_tab.set(id);
+    };
     // Ctrl+T: a new tab with an empty tree, using the active tab's group config.
     let mut new_tab = move || {
         let empty = DraftTree::with_groups(tree.peek().groups().clone());
-        open_tab(tabs::Parked::fresh(empty, None, (1.0, 1.0)), None, None);
+        open_tab(
+            tabs::Parked::fresh(empty, None, (1.0, 1.0)),
+            None,
+            None,
+            None,
+        );
     };
     let mut close_tab = move |id: u64| {
         if versus_holds(id) {
@@ -1695,7 +1706,12 @@ fn App() -> Element {
                 true
             }
         };
-        let name = tabs::tab_name(&tree.read(), info.source.as_deref(), info.number);
+        let name = tabs::tab_name(
+            &tree.read(),
+            info.source.as_deref(),
+            info.number,
+            info.custom_name.as_deref(),
+        );
         if info.dirty != dirty || info.name != name {
             drop(list);
             if let Some(info) = tab_list.write().iter_mut().find(|t| t.id == id) {
@@ -1735,6 +1751,7 @@ fn App() -> Element {
             entries.push(autosave::Entry {
                 id: info.id,
                 name: info.name.clone(),
+                custom_name: info.custom_name.clone(),
                 source: info.source.clone(),
                 dirty: info.dirty,
             });
@@ -1784,6 +1801,8 @@ fn App() -> Element {
     });
     // A tab's right-click menu: the tab, and where it opened.
     let mut tab_menu = use_signal(|| None::<(u64, f64, f64)>);
+    // The tab whose name is being typed in the tab strip.
+    let mut tab_renaming = use_signal(|| None::<u64>);
     // Windows (see windows.rs). What the other windows' menus call this one.
     use_effect(move || {
         let list = tab_list.read();
@@ -1844,6 +1863,43 @@ fn App() -> Element {
         let window = dioxus::desktop::window();
         window.set_close_behavior(dioxus::desktop::WindowCloseBehaviour::WindowCloses);
         window.close();
+    };
+    // Renames tab `id`: `None` (or a name that is empty once cleaned) gives it back its
+    // automatic name. The tab's file keeps its name; a later Save offers the new one.
+    let mut rename_tab = move |(id, raw): (u64, Option<String>)| {
+        let custom = raw.as_deref().and_then(tabs::clean_name);
+        let active = *active_tab.peek();
+        let mut list = tab_list.write();
+        let Some(info) = list.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        if info.custom_name == custom {
+            return;
+        }
+        let name = if id == active {
+            tabs::tab_name(
+                &tree.peek(),
+                info.source.as_deref(),
+                info.number,
+                custom.as_deref(),
+            )
+        } else {
+            match parked.peek().get(&id) {
+                Some(p) => tabs::tab_name(
+                    &p.tree,
+                    info.source.as_deref(),
+                    info.number,
+                    custom.as_deref(),
+                ),
+                None => return,
+            }
+        };
+        info.custom_name = custom;
+        info.name = name;
+        drop(list);
+        if ui_settings.peek().autosave_minutes > 0 {
+            autosave_round();
+        }
     };
     // Moves tab `id` to window `to`, or to a new window. A window whose last tab leaves
     // closes.
@@ -2487,7 +2543,8 @@ fn App() -> Element {
                               stem: String,
                               prefix: Option<String>,
                               source: Option<PathBuf>,
-                              saved: bool| {
+                              saved: bool,
+                              custom_name: Option<String>| {
         let save::Loaded {
             tree: mut new_tree,
             selected,
@@ -2529,7 +2586,13 @@ fn App() -> Element {
         if reuse {
             let hash = save::content_hash(&new_tree);
             if let Some(info) = tab_list.write().iter_mut().find(|t| t.id == current) {
-                info.name = tabs::tab_name(&new_tree, source.as_deref(), info.number);
+                info.custom_name = custom_name.clone();
+                info.name = tabs::tab_name(
+                    &new_tree,
+                    source.as_deref(),
+                    info.number,
+                    custom_name.as_deref(),
+                );
                 info.dirty = baseline != Some(hash);
                 info.source = source;
                 info.baseline = baseline;
@@ -2540,6 +2603,7 @@ fn App() -> Element {
                 tabs::Parked::fresh(new_tree, Some(selected), zoom),
                 source,
                 Some(baseline),
+                custom_name,
             );
         }
 
@@ -2623,7 +2687,7 @@ fn App() -> Element {
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
             match save::load(path) {
-                Ok(loaded) => load_tree(loaded, stem, None, Some(path.clone()), true),
+                Ok(loaded) => load_tree(loaded, stem, None, Some(path.clone()), true, None),
                 Err(e) => error.set(Some(format!("Could not open {}: {e}", path.display()))),
             }
         }
@@ -2669,9 +2733,15 @@ fn App() -> Element {
         save_menu_open.set(false);
         let selected = save_selection().then_some(cursor());
         let contents = save::to_file_contents(&tree.read(), selected, format);
-        let stem = save::default_stem(&tree.read());
         // The tab saved, and its tree as saved: it has no unsaved changes until it differs.
         let tab = *active_tab.peek();
+        // A tab the user named is saved under that name.
+        let stem = tab_list
+            .peek()
+            .iter()
+            .find(|t| t.id == tab)
+            .and_then(|t| t.custom_name.as_deref().and_then(tabs::file_stem))
+            .unwrap_or_else(|| save::default_stem(&tree.read()));
         let baseline = Some(save::content_hash(&tree.read()));
         dialog_open.set(true);
         spawn(async move {
@@ -2717,9 +2787,14 @@ fn App() -> Element {
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
             match save::load(handle.path()) {
-                Ok(loaded) => {
-                    load_tree(loaded, stem, None, Some(handle.path().to_path_buf()), true)
-                }
+                Ok(loaded) => load_tree(
+                    loaded,
+                    stem,
+                    None,
+                    Some(handle.path().to_path_buf()),
+                    true,
+                    None,
+                ),
                 Err(e) => error.set(Some(e.to_string())),
             }
         });
@@ -2809,7 +2884,7 @@ fn App() -> Element {
             summary.push_str(&format!(" Saved as {}.", path.display()));
             merge_open.set(false);
             merge_files.set(Vec::new());
-            load_tree(loaded, stem, Some(summary), Some(path), true);
+            load_tree(loaded, stem, Some(summary), Some(path), true, None);
         });
     };
 
@@ -3088,7 +3163,7 @@ fn App() -> Element {
                 // Keep the pasted selection in the string shown back to the user.
                 save_selection.set(loaded.selected.is_some());
                 let stem = format!("pasted-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
-                load_tree(loaded, stem, None, None, false);
+                load_tree(loaded, stem, None, None, false, None);
             }
             Err(e) => {
                 let why = match e {
@@ -3120,8 +3195,8 @@ fn App() -> Element {
                 }
                 Save | Copy | ToggleFilter(_) | ClearFilters | ToggleSetMode
                 | ToggleRGroupFilter | ToggleFullscreen | Help | CloseOverlays | NewTab
-                | NextTab | TabToNewWindow | Load | Merge | Export | ZoomIn | ZoomOut
-                | ZoomReset | PanUp | PanDown | PanLeft | PanRight => {}
+                | NextTab | TabToNewWindow | RenameTab | Load | Merge | Export | ZoomIn
+                | ZoomOut | ZoomReset | PanUp | PanDown | PanLeft | PanRight => {}
                 _ => {
                     show_notice(format!(
                         "Follow mode doesn't change the tree. Leave it{} to edit.",
@@ -3160,6 +3235,13 @@ fn App() -> Element {
             TabToNewWindow => {
                 let id = *active_tab.peek();
                 move_tab((id, None));
+            }
+            RenameTab => {
+                if fullscreen() {
+                    set_fullscreen(false);
+                }
+                tab_menu.set(None);
+                tab_renaming.set(Some(*active_tab.peek()));
             }
             NextTab => {
                 let next = tabs::next_tab(&tab_list.peek(), *active_tab.peek());
@@ -3345,6 +3427,11 @@ fn App() -> Element {
             ToggleFullscreen => set_fullscreen(!fullscreen()),
             Help => help_open.toggle(),
             CloseOverlays => {
+                // Esc while a tab's name is typed only stops that (keeping the old name).
+                if tab_renaming.peek().is_some() {
+                    tab_renaming.set(None);
+                    return;
+                }
                 // Esc first closes whatever is open; with nothing open it leaves fullscreen.
                 let anything_open = help_open()
                     || find_open()
@@ -3753,6 +3840,7 @@ fn App() -> Element {
         close_tab: use_callback(move |id: u64| close_tab(id)),
         request_close: use_callback(move |id: u64| request_close(id)),
         move_tab: use_callback(move |target: (u64, Option<u64>)| move_tab(target)),
+        rename_tab: use_callback(move |target: (u64, Option<String>)| rename_tab(target)),
         close_window: use_callback(move |_| close_window_now()),
         start_follow: use_callback(move |()| start_follow()),
         leave_follow: use_callback(move |()| leave_follow()),
@@ -3770,13 +3858,14 @@ fn App() -> Element {
         restore_conflicts: use_callback(move |()| restore_conflicts()),
         save_theme: use_callback(move |t: (theme::Theme, bool)| save_theme(t)),
         load_tree: use_callback(
-            move |(l, stem, prefix, source, saved): (
+            move |(l, stem, prefix, source, saved, custom): (
                 save::Loaded,
                 String,
                 Option<String>,
                 Option<PathBuf>,
                 bool,
-            )| load_tree(l, stem, prefix, source, saved),
+                Option<String>,
+            )| load_tree(l, stem, prefix, source, saved, custom),
         ),
         save_as: use_callback(move |f: SaveFormat| save_as(f)),
         load_file: use_callback(move |()| load_file(())),
@@ -3808,6 +3897,7 @@ fn App() -> Element {
         close_confirm,
         window_no,
         tab_menu,
+        tab_renaming,
         window_close_confirm,
         search,
         save_menu_open,

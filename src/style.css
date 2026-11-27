@@ -2014,6 +2014,19 @@ body.dragging-graph .node-preview { display: none; }
 .tab-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab.following .tab-name::before { content: "▶ "; color: var(--gold); font-size: 10px; }
 .tab-dirty { color: var(--gold); font-size: 16px; line-height: 1; }
+.tab-rename {
+    flex: 1;
+    min-width: 0;
+    height: 22px;
+    padding: 0 5px;
+    border: 1px solid var(--gold);
+    border-radius: 4px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    outline: none;
+    user-select: text;
+}
 .tab-close {
     flex: none;
     width: 20px;

@@ -386,7 +386,7 @@ pub fn Overlays() -> Element {
                                             match save::decode(&tab.bytes) {
                                                 Ok(loaded) => {
                                                     let stem: String = tab.entry.name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
-                                                    act.load_tree.call((loaded, stem, None, tab.entry.source.clone(), !tab.entry.dirty));
+                                                    act.load_tree.call((loaded, stem, None, tab.entry.source.clone(), !tab.entry.dirty, tab.entry.custom_name.clone()));
                                                 }
                                                 Err(_) => failed += 1,
                                             }

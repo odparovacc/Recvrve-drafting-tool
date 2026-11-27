@@ -373,6 +373,13 @@ size slider.
 - **Names:** the team names when one is set ("G2 vs Fnatic"), otherwise the file the tree
   came from, otherwise "Draft 1", "Draft 2", …. A dot marks unsaved changes, a ▶ follow
   mode; hovering a tab shows its file.
+- **Renaming:** double-click a tab's name, right-click it for **Rename…**, or press **F2**
+  for the active tab, then type (up to 40 characters). **Enter** or a click elsewhere keeps
+  the name, **Esc** cancels. A name of your own wins over the automatic one; clear it (or
+  right-click → **Automatic name**) to go back. **Save** then suggests the tab's name as
+  the file name (characters files can't have become `_`), and the autosave keeps it, so a
+  restored tab keeps its name. Renaming doesn't rename a file that's already saved, and
+  loading a file names the tab automatically again.
 - **Closing:** the tab's **×** or a middle click. A tab with unsaved changes asks first.
   Closing the last tab leaves a new empty one. (Ctrl + W still sets a node's value; it
   doesn't close tabs.)

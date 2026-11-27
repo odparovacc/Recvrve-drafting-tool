@@ -32,6 +32,8 @@ pub struct Ctx {
     pub window_no: u64,
     /// A tab's right-click menu: the tab, and where it opened.
     pub tab_menu: Signal<Option<(u64, f64, f64)>>,
+    /// The tab whose name is being typed in the tab strip.
+    pub tab_renaming: Signal<Option<u64>>,
     /// The window's close button with tabs unsaved: how many, waiting for confirmation.
     pub window_close_confirm: Signal<Option<usize>>,
     pub search: Signal<String>,
@@ -157,6 +159,8 @@ pub struct Act {
     pub request_close: Callback<u64>,
     /// Moves a tab to another window (by number), or to a new one.
     pub move_tab: Callback<(u64, Option<u64>)>,
+    /// Renames a tab; `None` or an empty name gives back its automatic name.
+    pub rename_tab: Callback<(u64, Option<String>)>,
     /// Closes this window (its tabs and their autosaves).
     pub close_window: Callback<()>,
     pub start_follow: Callback<()>,
@@ -174,9 +178,17 @@ pub struct Act {
     pub remove_conflicts: Callback<()>,
     pub restore_conflicts: Callback<()>,
     pub save_theme: Callback<(theme::Theme, bool)>,
-    /// `load_tree(loaded, stem, prefix, source, saved)`.
+    /// `load_tree(loaded, stem, prefix, source, saved, custom_name)`: `custom_name` is a
+    /// name the user gave the tab (a restored autosave keeps it).
     #[allow(clippy::type_complexity)]
-    pub load_tree: Callback<(save::Loaded, String, Option<String>, Option<PathBuf>, bool)>,
+    pub load_tree: Callback<(
+        save::Loaded,
+        String,
+        Option<String>,
+        Option<PathBuf>,
+        bool,
+        Option<String>,
+    )>,
     pub save_as: Callback<SaveFormat>,
     pub load_file: Callback<()>,
     pub run_merge: Callback<()>,

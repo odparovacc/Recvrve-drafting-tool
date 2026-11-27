@@ -173,7 +173,7 @@ document.addEventListener('mousedown', (e) => {
     if (!t || !t.closest) return;
     const tab = t.closest('[data-tab]');
     if (tab) {
-        if (t.closest('.tab-close')) return;
+        if (t.closest('.tab-close, .tab-rename')) return;
         drag = { kind: 'tab', id: tab.dataset.tab, el: tab };
         drag.x0 = e.clientX;
         drag.y0 = e.clientY;

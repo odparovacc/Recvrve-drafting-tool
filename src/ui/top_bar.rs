@@ -30,10 +30,13 @@ pub fn TopBar() -> Element {
         mut share_draft,
         mut preview,
         mut tab_menu,
+        mut tab_renaming,
         act,
         ..
     } = ctx;
 
+    // What is typed in the tab being renamed; it starts as the tab's name.
+    let mut rename_text = use_signal(String::new);
     let settings = ui_settings.read().clone();
     let full = fullscreen();
     let following = follow.read().is_some();
@@ -92,6 +95,7 @@ pub fn TopBar() -> Element {
                                     (false, true) => "tab following",
                                     (false, false) => "tab",
                                 };
+                                let start_name = info.name.clone();
                                 let mut tip = match &info.source {
                                     Some(p) => format!("{}\n{}", info.name, p.display()),
                                     None => info.name.clone(),
@@ -125,7 +129,55 @@ pub fn TopBar() -> Element {
                                             let p = e.client_coordinates();
                                             tab_menu.set(Some((id, p.x, p.y)));
                                         },
-                                        span { class: "tab-name", "{info.name}" }
+                                        if tab_renaming() == Some(id) {
+                                            input {
+                                                class: "tab-rename",
+                                                id: "tab-rename-{id}",
+                                                r#type: "text",
+                                                maxlength: "{tabs::NAME_MAX}",
+                                                spellcheck: "false",
+                                                placeholder: "Automatic name",
+                                                title: "Enter keeps the name, Esc cancels; empty goes back to the automatic name",
+                                                initial_value: info.name.clone(),
+                                                onmounted: move |e: MountedEvent| {
+                                                    rename_text.set(start_name.clone());
+                                                    async move {
+                                                    let _ = e.set_focus(true).await;
+                                                    document::eval(&format!("document.getElementById('tab-rename-{id}')?.select()"));
+                                                    }
+                                                },
+                                                onclick: move |e| e.stop_propagation(),
+                                                ondoubleclick: move |e| e.stop_propagation(),
+                                                oninput: move |e: FormEvent| rename_text.set(e.value()),
+                                                onkeydown: move |e: KeyboardEvent| {
+                                                    if e.key() == Key::Enter {
+                                                        e.prevent_default();
+                                                        if tab_renaming() == Some(id) {
+                                                            tab_renaming.set(None);
+                                                            act.rename_tab.call((id, Some(rename_text())));
+                                                        }
+                                                    }
+                                                },
+                                                // Leaving the box (a click elsewhere) keeps what was typed; Esc
+                                                // (see CloseOverlays) stops renaming first, so nothing is kept.
+                                                onblur: move |_| {
+                                                    if tab_renaming() == Some(id) {
+                                                        tab_renaming.set(None);
+                                                        act.rename_tab.call((id, Some(rename_text())));
+                                                    }
+                                                },
+                                            }
+                                        } else {
+                                            span {
+                                                class: "tab-name",
+                                                ondoubleclick: move |e| {
+                                                    e.stop_propagation();
+                                                    tab_menu.set(None);
+                                                    tab_renaming.set(Some(id));
+                                                },
+                                                "{info.name}"
+                                            }
+                                        }
                                         if info.dirty {
                                             span { class: "tab-dirty", "•" }
                                         }
@@ -146,6 +198,7 @@ pub fn TopBar() -> Element {
                     if let Some((id, x, y)) = tab_menu() {
                         {
                             let only = tab_list.read().len() < 2;
+                            let has_custom = tab_list.read().iter().any(|t| t.id == id && t.custom_name.is_some());
                             let others = crate::windows::others(ctx.window_no);
                             let hint = keys::hint_suffix(keys::Action::TabToNewWindow);
                             rsx! {
@@ -179,6 +232,27 @@ pub fn TopBar() -> Element {
                                                 act.move_tab.call((id, Some(number)));
                                             },
                                             "Move to {label}"
+                                        }
+                                    }
+                                    div { class: "menu-separator" }
+                                    button {
+                                        class: "menu-item",
+                                        title: format!("Give the tab a name of its own (double-click the tab{})", keys::hint(keys::Action::RenameTab).map(|h| format!(", or {h} for the active one")).unwrap_or_default()),
+                                        onclick: move |_| {
+                                            tab_menu.set(None);
+                                            tab_renaming.set(Some(id));
+                                        },
+                                        "Rename…"
+                                    }
+                                    if has_custom {
+                                        button {
+                                            class: "menu-item",
+                                            title: "Go back to the name from the teams or the file",
+                                            onclick: move |_| {
+                                                tab_menu.set(None);
+                                                act.rename_tab.call((id, None));
+                                            },
+                                            "Automatic name"
                                         }
                                     }
                                     div { class: "menu-separator" }
