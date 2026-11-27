@@ -250,6 +250,16 @@ Each of these is one undo step, however many nodes it changes.
   node takes the whole selection along. Dragging a champion, group or Empty tile from the
   selection panel onto a graph node gives that node the tile's value, like Ctrl + W. The
   graph scrolls near its edges while you drag, and Esc cancels.
+- **Swap values:** hold **Alt** when you drop a node on another node, anywhere in the tree,
+  to swap their values (say Red Pick 1 Amumu and Blue Ban 1 Aatrox become Red Pick 1
+  Aatrox and Blue Ban 1 Amumu). Both keep their subtrees. The lines below aren't checked,
+  as when editing a value: what now repeats a champion shows as conflicting, and what
+  fearless now rules out as unreachable. No ban moving to a pick becomes Empty, and the
+  other way round. A champion fearless locks at its new position, or a value a node next
+  to it already has, is refused with a notice. Role tags come off both nodes; swapping the
+  values back brings them back (only while the app runs: they aren't saved). It's one
+  undo step, and not available in follow mode. Some Linux desktops use Alt + drag to move
+  windows, so the drop may not reach the app there.
 
 Pasting and dropping work like merging files: a copied node and a child that already holds
 the same champion or group become one, and empties join in order among those with the same
@@ -508,6 +518,7 @@ loading a bad tree.
 | Ctrl + ← / Ctrl + → | Move the selected node earlier / later among its siblings |
 | Ctrl + M | Mark or unmark the selected nodes |
 | Drag a node / Shift + drag | Copy / move its branch below another node |
+| Alt + drag a node onto another | Swap their values |
 | Drag a selection tile onto a node | Give the node that value |
 | Ctrl + H / Ctrl + Shift + H | Hide or show the selected node's branches / show all hidden branches |
 | Ctrl + Alt + H | Hide or show the branches below unreachable (fearless) nodes |

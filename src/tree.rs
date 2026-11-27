@@ -203,6 +203,10 @@ pub struct DraftTree {
     team_names: [String; 2],
     /// The game patch the prep is for, free text; may be empty.
     patch: String,
+    /// Role tags a swap took off (see [`swap_values`](Self::swap_values)), by node and the
+    /// value it held then, so swapping back restores them. Only kept while the app runs:
+    /// never saved.
+    swapped_tags: std::collections::HashMap<(NodeId, u8), u8>,
 }
 
 /// Branches removed by [`DraftTree::remove_unreachable`] or
@@ -523,6 +527,7 @@ impl DraftTree {
             fearless: Fearless::default(),
             team_names: Default::default(),
             patch: String::new(),
+            swapped_tags: Default::default(),
         }
     }
 
@@ -1284,6 +1289,74 @@ impl DraftTree {
                 0
             };
             self.nodes[id].roles = roles;
+        }
+        Ok(())
+    }
+
+    /// Swaps the values of `a` and `b`, anywhere in the tree (Alt + drag one node onto the
+    /// other). Each keeps its subtree. An empty value takes the form of its new position
+    /// (No ban at bans, Empty at picks).
+    ///
+    /// The lines below are not checked, as in [`set_value`](Self::set_value): what now
+    /// breaks becomes conflicting, and what fearless now rules out unreachable, both
+    /// marked. Refused: the root, a champion fearless locks at its new position, and a
+    /// value a sibling of its new node already holds.
+    ///
+    /// Role tags come off both nodes; they are remembered by node and value, so a later
+    /// swap that brings a value back to its node restores them (if they still fit).
+    pub fn swap_values(&mut self, a: NodeId, b: NodeId) -> Result<(), TreeError> {
+        let (na, nb) = (
+            self.nodes.get(a).ok_or(TreeError::NodeNotFound)?,
+            self.nodes.get(b).ok_or(TreeError::NodeNotFound)?,
+        );
+        if na.parent.is_none() || nb.parent.is_none() {
+            return Err(TreeError::RootIsFixed);
+        }
+        let (va, vb) = (na.value, nb.value);
+        if a == b || va == vb || (is_wildcard(va) && is_wildcard(vb)) {
+            return Ok(());
+        }
+        let fit = |v: u8, pos: DraftPos| {
+            if is_wildcard(v) {
+                empty_value_for(pos)
+            } else {
+                v
+            }
+        };
+        let (new_a, new_b) = (fit(vb, na.pos), fit(va, nb.pos));
+        for (id, value) in [(a, new_a), (b, new_b)] {
+            let node = &self.nodes[id];
+            check_value_for_pos(value, node.pos)?;
+            if !groups::is_group(value)
+                && !is_wildcard(value)
+                && self.fearless.locked_at(node.pos).contains(value)
+            {
+                return Err(TreeError::FearlessLocked);
+            }
+            let parent = node.parent.expect("not the root");
+            if self.nodes[parent]
+                .children
+                .iter()
+                .any(|&c| c != a && c != b && clashes(self.nodes[c].value, value))
+            {
+                return Err(TreeError::DuplicateSibling);
+            }
+        }
+        for (id, old, new) in [(a, va, new_a), (b, vb, new_b)] {
+            let roles = self.nodes[id].roles;
+            if roles != 0 {
+                self.swapped_tags.insert((id, old), roles);
+            }
+            self.nodes[id].value = new;
+            self.nodes[id].roles = 0;
+        }
+        for (id, new) in [(a, new_a), (b, new_b)] {
+            if let Some(roles) = self.swapped_tags.remove(&(id, new))
+                && self.can_tag(id)
+                && self.roles_fit(id, roles, true).is_ok()
+            {
+                self.nodes[id].roles = roles;
+            }
         }
         Ok(())
     }

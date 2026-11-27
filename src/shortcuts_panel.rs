@@ -22,7 +22,8 @@ const BRANCH_HELP: &str =
 /// What a copy click does, for the Help panel and the editor.
 const COPY_HELP: &str = "Copy the selected node and everything below it with the clicked champion or group in its place (into the sibling that already has it)";
 
-const FIXED_HELP: [(&str, &str); 5] = [
+const FIXED_HELP: [(&str, &str); 6] = [
+    ("Alt + drag node onto node", "Swap the two nodes' values"),
     ("Click", "Choose a champion (follows an existing branch)"),
     (
         "Click pick/ban slot",

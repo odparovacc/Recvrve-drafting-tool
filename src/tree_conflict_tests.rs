@@ -849,9 +849,10 @@ fn random_edits_never_break_the_tree() {
                 0..=3 => t.add_child(n, v).map(|_| ()),
                 4..=5 => t.set_value(n, v),
                 6 if rng.below(2) == 0 => t.duplicate_branch(n).map(|_| ()),
-                6 => match rng.below(2) {
+                6 => match rng.below(3) {
                     0 => t.copy_branch_with(n, v).map(|_| ()),
-                    _ => t.sandbox_place(n, rng.below(20), v).map(|_| ()),
+                    1 => t.sandbox_place(n, rng.below(20), v).map(|_| ()),
+                    _ => t.swap_values(n, nodes[rng.below(nodes.len())]),
                 },
                 7 => t.duplicate_line(n, rng.below(2) == 0).map(|_| ()),
                 8 => t.set_roles(n, 1 << rng.below(5)),
@@ -1226,5 +1227,100 @@ fn sandbox_place_refuses_what_breaks_the_line() {
     assert_eq!(values_of(&t, g), vec![ALISTAR, ANNIE, ASHE, 190]);
     assert!(t.conflicts().is_empty());
     assert_eq!(t.sandbox_place(l[2], 20, 21), Err(TreeError::DraftComplete));
+    check_invariants(&t);
+}
+
+// ---------------------------------------------------------------------------------------
+// Swapping two nodes' values (Alt + drag)
+
+#[test]
+fn swap_values_swaps_in_place_anywhere() {
+    let mut t = DraftTree::new();
+    let r = t.root();
+    // Alistar -> No ban -> Ashe, and another branch Annie -> Jax.
+    let l = line(&mut t, r, &[ALISTAR, NO_BAN, ASHE]);
+    let m = line(&mut t, r, &[ANNIE, JAX]);
+    // Across branches and depths.
+    t.swap_values(l[0], m[1]).unwrap();
+    assert_eq!(t.get(l[0]).unwrap().value(), JAX);
+    assert_eq!(t.get(m[1]).unwrap().value(), ALISTAR);
+    // Subtrees stay where they were.
+    assert_eq!(t.get(l[0]).unwrap().children(), &[l[1]]);
+    // An empty value takes its new position's form: No ban moving to a ban stays No ban,
+    // Ashe (a ban here) takes the No ban's place.
+    t.swap_values(l[1], l[2]).unwrap();
+    assert_eq!(t.get(l[1]).unwrap().value(), ASHE);
+    assert_eq!(t.get(l[2]).unwrap().value(), NO_BAN);
+    // Swapping back restores.
+    t.swap_values(l[1], l[2]).unwrap();
+    assert_eq!(t.get(l[1]).unwrap().value(), NO_BAN);
+    assert_eq!(t.swap_values(r, l[0]), Err(TreeError::RootIsFixed));
+    check_invariants(&t);
+}
+
+#[test]
+fn swap_values_marks_what_breaks_and_refuses_locks_and_sibling_repeats() {
+    let mut t = DraftTree::new();
+    let r = t.root();
+    // Alistar -> Annie -> Ashe, and Alistar -> Fiddlesticks -> Annie.
+    let l = line(&mut t, r, &[ALISTAR, ANNIE, ASHE]);
+    let other = line(&mut t, l[0], &[FIDDLE, ANNIE]);
+    // Alistar and Annie swap: the other branch under the top node now has Annie twice,
+    // so it conflicts; the swapped line itself is fine.
+    t.swap_values(l[0], l[1]).unwrap();
+    assert_eq!(t.get(l[0]).unwrap().value(), ANNIE);
+    assert!(t.conflicts().get(l[1]).is_none());
+    assert_eq!(root_cause(&t, other[1]), Some(Cause::Repeats(l[0])));
+    // Siblings may swap with each other.
+    t.swap_values(l[1], other[0]).unwrap();
+    assert_eq!(t.get(l[1]).unwrap().value(), FIDDLE);
+    assert_eq!(t.get(other[0]).unwrap().value(), ALISTAR);
+    // A value a sibling of its new node already holds is refused, changing nothing.
+    let side = t.add_child(r, JAX).unwrap();
+    let before = bytes(&t);
+    // The root's other child is Annie now.
+    assert_eq!(
+        t.swap_values(side, other[1]),
+        Err(TreeError::DuplicateSibling)
+    );
+    assert_eq!(bytes(&t), before);
+    check_invariants(&t);
+
+    // Fearless: a champion can't move where it is locked.
+    let mut f = DraftTree::new();
+    let froot = f.root();
+    let fl = line(&mut f, froot, &[22, ANNIE]);
+    f.set_fearless(fearless_with(&[22]));
+    assert_eq!(f.swap_values(fl[0], fl[1]), Err(TreeError::FearlessLocked));
+    check_invariants(&f);
+}
+
+#[test]
+fn swap_values_takes_tags_off_and_restores_them_on_swapping_back() {
+    let mut t = DraftTree::new();
+    let p = picks(&mut t, &[ANNIE, ASHE]);
+    t.set_roles(p[0], 0b00100).unwrap();
+    t.set_roles(p[1], 0b01000).unwrap();
+    t.swap_values(p[0], p[1]).unwrap();
+    assert_eq!(t.get(p[0]).unwrap().roles(), 0);
+    assert_eq!(t.get(p[1]).unwrap().roles(), 0);
+    // The remembered tags are never saved: a save made now has none, and they don't
+    // come back in a tree loaded from it.
+    let mut loaded = save::decode(&bytes(&t)).unwrap().tree;
+    let lp: Vec<NodeId> = {
+        let mut ids = Vec::new();
+        let mut at = loaded.root();
+        while let Some(&c) = loaded.get(at).unwrap().children().first() {
+            ids.push(c);
+            at = c;
+        }
+        ids[6..].to_vec()
+    };
+    loaded.swap_values(lp[0], lp[1]).unwrap();
+    assert_eq!(loaded.get(lp[0]).unwrap().roles(), 0);
+    // In the running app, swapping back restores them.
+    t.swap_values(p[0], p[1]).unwrap();
+    assert_eq!(t.get(p[0]).unwrap().roles(), 0b00100);
+    assert_eq!(t.get(p[1]).unwrap().roles(), 0b01000);
     check_invariants(&t);
 }

@@ -6,7 +6,8 @@
 //! - From empty graph space: a selection box, reported in graph pixels so the nodes it
 //!   touches are found from the layout ([`Gesture::Box`]); Ctrl adds them to the selection.
 //! - From a graph node: dropping it on another node copies its branch there, or moves it
-//!   with Shift held at the drop ([`Gesture::DropNodes`]).
+//!   with Shift held at the drop ([`Gesture::DropNodes`]). With Alt held at the drop, the
+//!   two nodes swap their values instead, wherever they are ([`Gesture::SwapNodes`]).
 //! - From a champion, group or Empty tile: dropping it on a node gives that node the value
 //!   ([`Gesture::DropValue`]); dropping it on a pick or ban slot in a team panel puts it
 //!   there in sandbox mode ([`Gesture::DropSlot`]). Not with Shift held: that is a
@@ -41,6 +42,8 @@ pub enum Gesture {
     },
     /// A tile's value dropped on `target`.
     DropValue { value: u8, target: NodeId },
+    /// A node dropped on another with Alt held: they swap their values.
+    SwapNodes { a: NodeId, b: NodeId },
     /// A tile's value dropped on the team panel slot of draft step `step`.
     DropSlot { value: u8, step: usize },
     /// The tab `from` dropped on the tab `to`: it goes before it, or after it.
@@ -85,6 +88,13 @@ pub fn parse(message: &str) -> Option<Gesture> {
                 source,
                 target,
                 move_them,
+            })
+        }
+        "swap" => {
+            let (a, b) = rest.split_once(':')?;
+            Some(Gesture::SwapNodes {
+                a: node_from(a)?,
+                b: node_from(b)?,
             })
         }
         "tab" => {
@@ -240,7 +250,10 @@ const update = (e) => {
     ghost.style.top = lastY + 14 + 'px';
     const target = nodeAt(lastX, lastY);
     const label = ghost.querySelector('span');
-    if (drag.kind === 'node') {
+    if (drag.kind === 'node' && e.altKey) {
+        label.textContent = 'Swap values';
+        setHover(target, !!target && target !== drag.el && +target.dataset.depth > 0);
+    } else if (drag.kind === 'node') {
         label.textContent = e.shiftKey ? 'Move here' : 'Copy here';
         const ok = target && target !== drag.el && +target.dataset.depth === drag.depth - 1;
         setHover(target, !!ok);
@@ -302,7 +315,9 @@ document.addEventListener('mouseup', (e) => {
         }
     } else {
         const target = nodeAt(e.clientX, e.clientY);
-        if (target && drag.kind === 'node' && target !== drag.el) {
+        if (target && drag.kind === 'node' && target !== drag.el && e.altKey) {
+            dioxus.send('swap:' + drag.id + ':' + target.dataset.node);
+        } else if (target && drag.kind === 'node' && target !== drag.el) {
             dioxus.send('nodes:' + drag.id + ':' + target.dataset.node + ':' + (e.shiftKey ? '1' : '0'));
         } else if (drag.kind === 'value' && slotAt(e.clientX, e.clientY)) {
             dioxus.send('slot:' + drag.value + ':' + slotAt(e.clientX, e.clientY).dataset.slotStep);
@@ -374,6 +389,11 @@ mod tests {
                 move_them: true
             })
         );
+        assert_eq!(
+            parse(&format!("swap:{sa}:{sb}")),
+            Some(Gesture::SwapNodes { a, b })
+        );
+        assert_eq!(parse(&format!("swap:{sa}:")), None);
         assert_eq!(
             parse(&format!("value:42:{sb}")),
             Some(Gesture::DropValue {

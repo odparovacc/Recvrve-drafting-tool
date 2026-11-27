@@ -3216,6 +3216,35 @@ fn App() -> Element {
                     target,
                     move_them,
                 } => drop_nodes(source, target, move_them),
+                drag::Gesture::SwapNodes { a, b } => {
+                    if follow.peek().is_none() {
+                        let before = snapshot();
+                        let result = tree.write().swap_values(a, b);
+                        match result {
+                            Ok(()) => {
+                                if !history::unchanged(&before, &tree.peek(), cursor()) {
+                                    commit(before, ChangeKind::Edit);
+                                }
+                            }
+                            Err(e) => {
+                                let why = match e {
+                                    TreeError::FearlessLocked => {
+                                        "fearless locks a champion at its new position".to_string()
+                                    }
+                                    TreeError::DuplicateSibling => {
+                                        "a node next to one of them already has that value"
+                                            .to_string()
+                                    }
+                                    TreeError::RootIsFixed => {
+                                        "the start node has no value".to_string()
+                                    }
+                                    other => other.to_string(),
+                                };
+                                show_notice(format!("Couldn't swap these values: {why}."));
+                            }
+                        }
+                    }
+                }
                 drag::Gesture::MoveTab { from, to, after } => {
                     tabs::move_tab(&mut tab_list.write(), from, to, after);
                 }
