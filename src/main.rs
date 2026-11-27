@@ -53,6 +53,7 @@ mod tree;
 mod tree_view;
 mod ui;
 mod value_view;
+mod versus;
 mod windows;
 
 use champions::{CHAMPIONS, ChampionInfo};
@@ -74,6 +75,9 @@ const WINDOW_TITLE: &str = concat!("Recvrve ", env!("CARGO_PKG_VERSION"), " Beta
 static ICON_PNG: &[u8] = include_bytes!("../assets/icon/recvrve-256.png");
 /// Save files given on the command line (e.g. a double-clicked .dts), opened in tabs.
 static STARTUP_FILES: OnceLock<Vec<PathBuf>> = OnceLock::new();
+/// A `recvrve://join/...` or `recvrve://watch/...` link the app was opened with (a
+/// clicked versus link): the first window offers to join it.
+static STARTUP_LINK: OnceLock<Option<String>> = OnceLock::new();
 
 /// The window icon, decoded from the bundled PNG.
 fn window_icon() -> Option<dioxus::desktop::tao::window::Icon> {
@@ -240,6 +244,11 @@ fn main() {
         (Arc::new(catalog), error)
     });
 
+    STARTUP_LINK.get_or_init(|| {
+        std::env::args()
+            .skip(1)
+            .find(|a| a.len() <= 200 && a.to_ascii_lowercase().starts_with("recvrve://"))
+    });
     STARTUP_FILES.get_or_init(|| {
         std::env::args_os()
             .skip(1)
@@ -782,6 +791,13 @@ fn App() -> Element {
     // and Delete empties nodes instead of removing them. Clicking a node in the graph,
     // Esc, another tab or follow mode leave it.
     let mut sandbox = use_signal(|| false);
+    // Versus mode (see `versus`): the room this window is in, the Versus window, and a
+    // link to prefill in it.
+    let mut versus = use_signal(|| None::<versus::Session>);
+    let mut versus_open = use_signal(|| false);
+    let mut versus_link = use_signal(String::new);
+    // A room is being created (the request is out).
+    let mut versus_busy = use_signal(|| false);
     // The slot chosen in sandbox mode (its step in the draft order): the next grid click
     // or drop goes there. None: grid clicks work as usual, below the selected node.
     let mut chosen_slot = use_signal(|| None::<usize>);
@@ -993,6 +1009,179 @@ fn App() -> Element {
             rest.retain(|&n| n != first);
             extra.set(rest);
             cursor.set(first);
+        }
+    };
+
+    // Versus mode: puts the room's state into the bound tab's tree. The current game's
+    // line is followed or added (merging into the tree) and selected when it changed; a
+    // finished game's roles become role tags; a fearless series sets the tree's fearless
+    // locks. One undo step when anything changed.
+    let mut apply_versus = move |state: &versus::protocol::State| {
+        let Some((applied, roles_applied, tab)) = versus
+            .peek()
+            .as_ref()
+            .map(|s| (s.applied, s.roles_applied, s.tab))
+        else {
+            return;
+        };
+        if *active_tab.peek() != tab {
+            return;
+        }
+        let key = (state.game, state.actions.len());
+        let before = snapshot();
+        let mut end = None;
+        let mut fearless_set = false;
+        {
+            let mut t = tree.write();
+            if applied != Some(key) {
+                let line = t.follow_or_add_line(&versus::line_values(&state.actions));
+                end = Some(line.last().copied().unwrap_or(t.root()));
+            }
+            for game in state.history.iter().skip(roles_applied) {
+                let line = t.follow_or_add_line(&versus::line_values(&game.actions));
+                for (step, mask) in versus::role_tags(game) {
+                    if let Some(&n) = line.get(step) {
+                        let _ = t.set_roles(n, mask);
+                    }
+                }
+            }
+            if let Some(f) = versus::fearless_for(state)
+                && *t.fearless() != f
+            {
+                t.set_fearless(f);
+                fearless_set = true;
+            }
+        }
+        if !history::unchanged(&before, &tree.peek(), cursor()) {
+            commit(before, ChangeKind::Edit);
+        }
+        if let Some(n) = end {
+            extra.set(Vec::new());
+            cursor.set(n);
+        }
+        if fearless_set {
+            show_notice(format!(
+                "Fearless locks set for game {} of the series.",
+                versus::fearless_for(state).map_or(1, |f| f.game)
+            ));
+        }
+        if let Some(s) = versus.write().as_mut() {
+            s.applied = Some(key);
+            s.roles_applied = state.history.len();
+        }
+    };
+
+    // Starts a versus session in the active tab and listens to its connection.
+    let mut start_versus = move |origin: String,
+                                 room: String,
+                                 auth: versus::protocol::Auth,
+                                 you: versus::protocol::You,
+                                 links: Option<(String, String)>| {
+        if let Some(old) = versus.peek().as_ref() {
+            old.conn.stop();
+        }
+        let name = versus::protocol::clean_name(&ui_settings.peek().versus_name);
+        let (conn, mut events) = versus::net::connect(
+            origin.clone(),
+            room.clone(),
+            auth,
+            (!name.is_empty()).then_some(name),
+        );
+        leave_sandbox();
+        set_mode.set(false);
+        versus.set(Some(versus::Session {
+            origin,
+            room,
+            you,
+            conn: conn.clone(),
+            status: versus::Status::Connecting,
+            state: None,
+            state_at: std::time::Instant::now(),
+            links,
+            tab: *active_tab.peek(),
+            applied: None,
+            roles_applied: 0,
+        }));
+        spawn(async move {
+            while let Some(event) = events.recv().await {
+                // Events of a connection that was replaced or left are dropped.
+                if versus.peek().as_ref().is_none_or(|s| s.conn != conn) {
+                    conn.stop();
+                    return;
+                }
+                use versus::net::NetEvent;
+                match event {
+                    NetEvent::Welcome { you, .. } => {
+                        if let Some(s) = versus.write().as_mut() {
+                            s.you = you;
+                            s.status = versus::Status::Live;
+                        }
+                    }
+                    NetEvent::State(state) => {
+                        let ended = state.closed.as_deref().map(|c| match c {
+                            "left" => "A player left the room.".to_string(),
+                            "expired" => "The room expired.".to_string(),
+                            _ => "The room has ended.".to_string(),
+                        });
+                        if let Some(s) = versus.write().as_mut() {
+                            s.state = Some((*state).clone());
+                            s.state_at = std::time::Instant::now();
+                            s.status = match &ended {
+                                Some(why) => versus::Status::Ended(why.clone()),
+                                None => versus::Status::Live,
+                            };
+                        }
+                        apply_versus(&state);
+                    }
+                    NetEvent::Error(message) => show_notice(message),
+                    NetEvent::Reconnecting(n) => {
+                        if let Some(s) = versus.write().as_mut() {
+                            s.status = versus::Status::Reconnecting(n);
+                        }
+                    }
+                    NetEvent::Ended(why) => {
+                        let first = versus.peek().as_ref().is_some_and(|s| s.live());
+                        if let Some(s) = versus.write().as_mut()
+                            && s.live()
+                        {
+                            s.status = versus::Status::Ended(why.clone());
+                        }
+                        if first {
+                            show_notice(format!("Versus: {why}"));
+                        }
+                        return;
+                    }
+                }
+            }
+        });
+    };
+
+    // A grid click while this window plays in a versus draft: the champion (or no ban)
+    // for the current step, if the room allows it.
+    let mut versus_choose = move |value: u8| {
+        let Some((conn, seat, state)) = versus
+            .peek()
+            .as_ref()
+            .and_then(|s| Some((s.conn.clone(), s.seat()?, s.live_state()?.clone())))
+        else {
+            return;
+        };
+        let key = if value == EMPTY || value == NO_BAN {
+            None
+        } else if let Some(k) = versus::key_of(value) {
+            Some(k.to_string())
+        } else {
+            show_notice("Versus drafts take champions only, not groups.".into());
+            return;
+        };
+        let Some((step, _)) = state.turn() else {
+            return;
+        };
+        if state.allows(seat, key.as_deref()) {
+            conn.send(versus::protocol::ClientMsg::Act {
+                step: step as u8,
+                champion: key,
+            });
         }
     };
 
@@ -1374,8 +1563,19 @@ fn App() -> Element {
         }
         save_settings();
     };
+    // A live versus room's tab stays: its draft goes into that tab's tree.
+    let versus_holds = move |tab: u64| {
+        versus
+            .peek()
+            .as_ref()
+            .is_some_and(|s| s.live() && s.tab == tab)
+    };
     let mut switch_tab = move |id: u64| {
         let current = *active_tab.peek();
+        if id != current && versus_holds(current) {
+            show_notice("Leave the versus room first: its draft goes into this tab.".into());
+            return;
+        }
         if id == current || !parked.peek().contains_key(&id) {
             return;
         }
@@ -1392,6 +1592,10 @@ fn App() -> Element {
     // content hash it was saved with (`None`: the tree as it is now).
     let mut open_tab =
         move |p: tabs::Parked, source: Option<PathBuf>, baseline: Option<Option<u64>>| {
+            if versus_holds(*active_tab.peek()) {
+                show_notice("Leave the versus room first: its draft goes into this tab.".into());
+                return;
+            }
             let id = windows::next_tab_id();
             let number = windows::next_tab_number();
             let mut info = tabs::TabInfo::new(id, number, &p.tree, source);
@@ -1412,6 +1616,10 @@ fn App() -> Element {
         open_tab(tabs::Parked::fresh(empty, None, (1.0, 1.0)), None, None);
     };
     let mut close_tab = move |id: u64| {
+        if versus_holds(id) {
+            show_notice("Leave the versus room first: its draft goes into this tab.".into());
+            return;
+        }
         if id == *active_tab.peek() {
             let next = tabs::neighbour(&tab_list.peek(), id);
             match next {
@@ -1640,6 +1848,10 @@ fn App() -> Element {
     // Moves tab `id` to window `to`, or to a new window. A window whose last tab leaves
     // closes.
     let mut move_tab = move |(id, to): (u64, Option<u64>)| {
+        if versus_holds(id) {
+            show_notice("Leave the versus room first: its draft goes into this tab.".into());
+            return;
+        }
         if to.is_none() && tab_list.peek().len() < 2 {
             show_notice("This is the window's only tab.".into());
             return;
@@ -2395,10 +2607,15 @@ fn App() -> Element {
         }
     };
 
-    // Files given on the command line (a double-clicked save file) open in tabs.
+    // Files given on the command line (a double-clicked save file) open in tabs, and a
+    // versus link opens the Versus window ready to join it.
     use_hook(move || {
         if start.is_some() {
             return;
+        }
+        if let Some(link) = STARTUP_LINK.get().cloned().flatten() {
+            versus_link.set(link);
+            versus_open.set(true);
         }
         for path in STARTUP_FILES.get().into_iter().flatten() {
             let stem = path
@@ -3149,6 +3366,7 @@ fn App() -> Element {
                     || sel_editor_open()
                     || tab_menu.read().is_some()
                     || sandbox()
+                    || versus_open()
                     || window_close_confirm.read().is_some();
                 if !anything_open && fullscreen() {
                     set_fullscreen(false);
@@ -3176,6 +3394,7 @@ fn App() -> Element {
                 theme_preview.set(None);
                 tab_menu.set(None);
                 leave_sandbox();
+                versus_open.set(false);
                 window_close_confirm.set(None);
                 close_roles();
             }
@@ -3392,6 +3611,81 @@ fn App() -> Element {
         show_notice: use_callback(move |m: String| show_notice(m)),
         // At the start node there is nothing to copy: an ordinary click.
         choose_for_slot: use_callback(move |v: u8| choose_for_slot(v)),
+        versus_choose: use_callback(move |v: u8| versus_choose(v)),
+        versus_send: use_callback(move |m: versus::protocol::ClientMsg| {
+            if let Some(s) = versus.peek().as_ref().filter(|s| s.live()) {
+                s.conn.send(m);
+            }
+        }),
+        versus_create: use_callback(move |settings: versus::protocol::Settings| {
+            let origin = match versus::server_origin(&ui_settings.peek().versus_server) {
+                Ok(o) => o,
+                Err(e) => {
+                    show_notice(e);
+                    return;
+                }
+            };
+            if *versus_busy.peek() {
+                return;
+            }
+            versus_busy.set(true);
+            let name = versus::protocol::clean_name(&ui_settings.peek().versus_name);
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let at = origin.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(versus::net::create_room(&at, &name, &settings));
+            });
+            spawn(async move {
+                let result = rx.await;
+                versus_busy.set(false);
+                match result {
+                    Ok(Ok(created)) => start_versus(
+                        origin,
+                        created.room,
+                        versus::protocol::Auth::Seat(created.token),
+                        versus::protocol::You::Host,
+                        Some((created.join, created.watch)),
+                    ),
+                    Ok(Err(e)) => show_notice(e),
+                    Err(_) => {}
+                }
+            });
+        }),
+        versus_join: use_callback(move |link: String| {
+            let origin = match versus::server_origin(&ui_settings.peek().versus_server) {
+                Ok(o) => o,
+                Err(e) => {
+                    show_notice(e);
+                    return;
+                }
+            };
+            match versus::parse_link(&link, &origin) {
+                Ok(l) => {
+                    let (auth, you) = match l.kind {
+                        versus::LinkKind::Join => (
+                            versus::protocol::Auth::Join(l.key),
+                            versus::protocol::You::Guest,
+                        ),
+                        versus::LinkKind::Watch => (
+                            versus::protocol::Auth::Watch(l.key),
+                            versus::protocol::You::Spectator,
+                        ),
+                    };
+                    versus_link.set(String::new());
+                    start_versus(origin, l.room, auth, you, None);
+                }
+                Err(e) => show_notice(e),
+            }
+        }),
+        versus_leave: use_callback(move |()| {
+            if let Some(s) = versus.peek().as_ref() {
+                if s.live() && s.seat().is_some() {
+                    s.conn.send(versus::protocol::ClientMsg::Leave);
+                }
+                s.conn.stop();
+            }
+            versus.set(None);
+        }),
         click_slot: use_callback(move |k: usize| click_slot(k)),
         copy_branch: use_callback(move |v: u8| {
             if cursor() == tree.peek().root() && extra.peek().is_empty() {
@@ -3573,6 +3867,10 @@ fn App() -> Element {
         entering,
         sandbox,
         chosen_slot,
+        versus,
+        versus_open,
+        versus_link,
+        versus_busy,
         counter_data,
         counter_update,
         graph_center,
@@ -3593,6 +3891,7 @@ fn App() -> Element {
             style: "{theme_css} {settings.layout.css(settings.graph_vertical)} --tile: {settings.tile_size}px;",
             ui::top_bar::TopBar {}
             ui::share_bar::ShareBar {}
+            ui::versus::VersusBar {}
             main { class: "board",
                 ui::teams::TeamColumn { team: Team::Blue }
                 div { class: if hidden.tree { "center no-tree" } else { "center" },
@@ -3628,6 +3927,7 @@ fn App() -> Element {
                 }
             }
             ui::overlays::Overlays {}
+            ui::versus::VersusOverlays {}
         }
     }
 }

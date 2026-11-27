@@ -47,6 +47,7 @@ pub enum Button {
     Export,
     Share,
     Fearless,
+    Versus,
     Follow,
     Previews,
     Tooltips,
@@ -75,7 +76,7 @@ pub enum Button {
 
 impl Button {
     /// Every button, in panel order (the order the settings list them).
-    pub const ALL: [Button; 30] = {
+    pub const ALL: [Button; 31] = {
         use Button::*;
         [
             Save,
@@ -84,6 +85,7 @@ impl Button {
             Export,
             Share,
             Fearless,
+            Versus,
             Follow,
             Previews,
             Tooltips,
@@ -121,6 +123,7 @@ impl Button {
             Export => "export",
             Share => "share",
             Fearless => "fearless",
+            Versus => "versus",
             Follow => "follow",
             Previews => "previews",
             Tooltips => "tooltips",
@@ -158,6 +161,7 @@ impl Button {
             Export => "Export",
             Share => "Share",
             Fearless => "Fearless",
+            Versus => "Versus",
             Follow => "Follow",
             Previews => "Previews",
             Tooltips => "Tooltips",
@@ -188,9 +192,8 @@ impl Button {
     pub fn section(self) -> Section {
         use Button::*;
         match self {
-            Save | Load | Merge | Export | Share | Fearless | Follow | Previews | Tooltips => {
-                Section::TopBar
-            }
+            Save | Load | Merge | Export | Share | Fearless | Versus | Follow | Previews
+            | Tooltips => Section::TopBar,
             SelectionFilters | RGroupFilter | SetMode | AutoTag | SelectionEdit | ClearFilters
             | SelectionPresets | SearchAll => Section::Champions,
             GroupsEdit | GroupsDetails | GroupsPresets => Section::Groups,
@@ -208,6 +211,7 @@ impl Button {
                 | Export
                 | Share
                 | Fearless
+                | Versus
                 | SelectionFilters
                 | SelectionEdit
                 | ClearFilters

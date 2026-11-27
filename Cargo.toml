@@ -22,7 +22,12 @@ tiny-skia = "0.12.0"
 # Counter data updates from OP.GG (see src/counters.rs): HTTPS only, checked against the
 # system's certificates.
 ureq = { version = "3.5.0", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
-tokio = { version = "1.53.1", features = ["sync", "time"] }
+# Versus mode (src/versus): WebSockets over the same TLS stack as the counter data.
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls-platform-verifier = "0.7"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio = { version = "1.53.1", features = ["sync", "time", "rt", "macros"] }
 zip = { version = "8.6.0", default-features = false }
 
 # The exe's icon and version details on Windows (see build.rs).

@@ -9,6 +9,7 @@ pub mod share_bar;
 pub mod teams;
 pub mod top_bar;
 pub mod tree_panel;
+pub mod versus;
 
 pub use crate::*;
 pub use dioxus::prelude::*;
@@ -100,6 +101,12 @@ pub struct Ctx {
     /// Sandbox mode, and the slot chosen in it (see `App`).
     pub sandbox: Signal<bool>,
     pub chosen_slot: Signal<Option<usize>>,
+    /// Versus mode (see `App`): the room this window is in, the Versus window, a link to
+    /// prefill there, and whether a room is being created.
+    pub versus: Signal<Option<crate::versus::Session>>,
+    pub versus_open: Signal<bool>,
+    pub versus_link: Signal<String>,
+    pub versus_busy: Signal<bool>,
     /// Counter picks for the team panels (see `counters`).
     pub counter_data: Signal<std::rc::Rc<crate::counters::Counters>>,
     /// A counter data update in progress: requests done, of all.
@@ -124,6 +131,13 @@ pub struct Act {
     pub choose_for_slot: Callback<u8>,
     /// A left click on a pick or ban slot in a team panel, by its step.
     pub click_slot: Callback<usize>,
+    /// Versus mode: a grid click as this player's action, a message to the room, creating
+    /// a room, joining by link, and leaving (or closing an ended room).
+    pub versus_choose: Callback<u8>,
+    pub versus_send: Callback<crate::versus::protocol::ClientMsg>,
+    pub versus_create: Callback<crate::versus::protocol::Settings>,
+    pub versus_join: Callback<String>,
+    pub versus_leave: Callback<()>,
     /// Downloads the current patch's counter data (see `counters::download`).
     pub update_counters: Callback<()>,
     pub save_settings: Callback<()>,

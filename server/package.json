@@ -1,0 +1,20 @@
+{
+  "name": "recvrve-versus",
+  "private": true,
+  "type": "module",
+  "description": "The Recvrve versus server: a Cloudflare Worker with one Durable Object per room (see ../protocol/PROTOCOL.md).",
+  "license": "GPL-2.0-or-later",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "dev": "wrangler dev --env local --port 8787",
+    "e2e": "VERSUS_URL=http://127.0.0.1:8787 node --test test/e2e.test.ts",
+    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261127.1",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.168.0"
+  }
+}

@@ -29,6 +29,8 @@ pub fn GroupsPanel() -> Element {
     let branch_hint = keys::branch_click_hint();
     let line = ctx.line.read();
     let slot_chosen = line.slot.is_some();
+    // Versus drafts take champions only.
+    let versus_live = ctx.versus.read().as_ref().is_some_and(|s| s.live());
     let following = line.following;
     let branches = &line.branches;
     let group_tiles = group_tiles(&ctx, &line, &settings);
@@ -89,7 +91,7 @@ pub fn GroupsPanel() -> Element {
             div { class: "group-grid",
                 for GroupTile { value, label, tooltip, selectable, color } in group_tiles {
                     {
-                        let class = if !selectable {
+                        let class = if !selectable || versus_live {
                             "group-tile taken"
                         } else if branches.contains(&value) {
                             "group-tile branch"
@@ -103,7 +105,7 @@ pub fn GroupsPanel() -> Element {
                                 "data-branch-tile": "1",
                                 "data-drag-value": "{value}",
                                 class,
-                                disabled: !selectable,
+                                disabled: !selectable || versus_live,
                                 title: "{tooltip}\n{branch_hint}+click adds it as a branch; releasing {branch_hint} selects the last one.",
                                 onclick: move |e: MouseEvent| {
                                     match keys::click_kind(e.modifiers()) {

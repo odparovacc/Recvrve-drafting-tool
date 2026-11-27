@@ -73,6 +73,7 @@ WelcomeLabel2=Draft preparation for League of Legends.%n%nThis will install [nam
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "associate"; Description: "Open .dts and .dtt draft trees with {#AppName}"; GroupDescription: "File associations:"
+Name: "links"; Description: "Open versus links (recvrve://) with {#AppName}"; GroupDescription: "File associations:"
 
 [Files]
 Source: "..\target\release\draftree.exe"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
@@ -104,6 +105,12 @@ Root: HKA; Subkey: "Software\Classes\Recvrve.DraftTree\DefaultIcon"; ValueType: 
 Root: HKA; Subkey: "Software\Classes\Recvrve.DraftTree\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".dts"; ValueData: ""; Flags: uninsdeletekey; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".dtt"; ValueData: ""; Tasks: associate
+; recvrve://join/... and recvrve://watch/... links (from the versus server's link pages)
+; start Recvrve with the link, which only fills in the Versus window's join field.
+Root: HKA; Subkey: "Software\Classes\recvrve"; ValueType: string; ValueName: ""; ValueData: "URL:Recvrve versus link"; Flags: uninsdeletekey; Tasks: links
+Root: HKA; Subkey: "Software\Classes\recvrve"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Tasks: links
+Root: HKA; Subkey: "Software\Classes\recvrve\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"; Tasks: links
+Root: HKA; Subkey: "Software\Classes\recvrve\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: links
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

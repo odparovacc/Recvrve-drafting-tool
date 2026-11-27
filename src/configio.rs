@@ -214,6 +214,9 @@ pub struct UiSettings {
     /// let through (the "All" toggle in the search box). Without search text the
     /// filters apply as usual.
     pub search_ignores_filters: bool,
+    /// Versus mode: the server (see `versus::server_origin`) and the display name.
+    pub versus_server: String,
+    pub versus_name: String,
     /// Panel sizes, set by dragging the splitters.
     pub layout: Layout,
     /// Champion tile size in pixels (the top bar slider).
@@ -261,6 +264,8 @@ impl Default for UiSettings {
             hide_rgroup_presets: false,
             auto_tag_roles: false,
             search_ignores_filters: false,
+            versus_server: crate::versus::DEFAULT_SERVER.to_string(),
+            versus_name: String::new(),
             layout: Layout::default(),
             tile_size: TILE_DEFAULT,
             theme: crate::theme::DEFAULT_THEME.to_string(),
@@ -437,6 +442,8 @@ mod tests {
             hide_rgroup_presets: false,
             auto_tag_roles: true,
             search_ignores_filters: true,
+            versus_server: "https://example.com".into(),
+            versus_name: "Alice".into(),
             layout: Layout {
                 side: 300.0,
                 ..Layout::default()

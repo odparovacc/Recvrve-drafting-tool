@@ -16,6 +16,8 @@ pub fn TopBar() -> Element {
         fullscreen,
         mut help_open,
         mut fearless_open,
+        versus,
+        mut versus_open,
         mut ui_settings,
         mut save_menu_open,
         mut save_selection,
@@ -305,6 +307,14 @@ pub fn TopBar() -> Element {
                             share_open.toggle();
                         },
                         "Share"
+                    }
+                }
+                if show(&settings, buttons::Button::Versus) {
+                    button {
+                        class: if versus.read().is_some() || versus_open() { "btn active" } else { "btn" },
+                        title: "Versus: draft against another player through the versus server, or watch a draft",
+                        onclick: move |_| versus_open.toggle(),
+                        "Versus"
                     }
                 }
                 if show(&settings, buttons::Button::Fearless) {

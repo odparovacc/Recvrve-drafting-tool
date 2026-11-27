@@ -917,6 +917,52 @@ its `theme.json`, keeping a `.bak` of the previous version. **Save as new…** c
 its picture, into a new theme folder. Exports keep their own white print style whatever the
 theme.
 
+## Versus mode
+
+Two players draft against each other, each on their own computer, through the versus
+server (`https://odparova.cc` by default); anyone with the watch link can follow along.
+Each window adds the drafted lines to its own tree as the draft happens.
+
+**Versus** in the top bar opens the Versus window:
+
+- **Create a room**: your side, the number of games (1-5), fearless for a series (hard: a
+  champion picked in an earlier game can't be banned or picked by anyone; soft: it can't
+  be picked again by the player who picked it), timers (seconds per ban and per pick), and
+  role selection after the draft. The room's window then shows two links: the
+  **opponent's link** (works once) and the **spectators' link**.
+- **Join or watch**: paste a link and press Join. Links also open the app directly when
+  clicked, if the installer registered `recvrve://` links (an installer option); the
+  Versus window then opens with the link filled in.
+- **Your name** (optional) is shown to the other player and spectators. **Server** changes
+  the server; links only work on the server they were made on.
+
+While in a room, a bar under the top bar shows the game, the players (and who is
+connected), whose turn it is, the timer, and buttons:
+
+- **Ready**: the draft (and each next game of a series) starts when both players are.
+- On your turn, click a champion (or ∅ for no ban) to lock it in. Only what you may
+  choose is enabled: not your turn, champions already banned or picked, and fearless
+  locks are disabled. Groups can't be drafted.
+- **Takeback** asks the other player to undo the last pick or ban; they get a window to
+  accept or decline, and the timer pauses meanwhile.
+- With role selection on, after the last pick each player gives each of their champions
+  a role (a window with a timer); the roles show once both have chosen, and become role
+  tags on the picks in the tree.
+- When time runs out, a ban becomes no ban and a pick a random allowed champion; roles not
+  chosen in time are top, jungle, mid, bot, support in pick order.
+- **Room** shows the links, the players and sides (the host can swap sides between
+  games); **Leave** ends the room for everyone.
+
+The drafted line goes into the tab the room was started in, as nodes merged into the tree:
+existing nodes are followed (and selected) and missing ones are added, so a draft that
+follows your prep stays on your prepared branches. Each change is an undo step. In a
+fearless series, the tree's fearless locks are set for each new game. That tab can't be
+switched away from, closed or moved to another window while the room runs.
+
+If the connection drops, the app reconnects by itself and the room continues. Rooms end 6
+hours after their last activity. The server and its protocol are in `server/` and
+`protocol/PROTOCOL.md`; see `server/README.md` to run your own.
+
 ## Fearless draft
 
 **Fearless** in the top bar or Ctrl+G opens the fearless

@@ -68,7 +68,26 @@ pub fn ChampionPool() -> Element {
     let slot_chosen = line.slot.is_some();
     let sandbox_on = (ctx.sandbox)();
     let editing = line.editing;
-    let grid_open = line.grid_open;
+    // A live versus room: grid clicks are this player's actions, nothing else (the
+    // versus bar above says whose turn it is; the search box stays usable).
+    let (versus_live, versus_wild) = {
+        let session = ctx.versus.read();
+        match session.as_ref().filter(|s| s.live()) {
+            Some(s) => (
+                true,
+                s.takes_picks()
+                    && s.seat()
+                        .zip(s.live_state())
+                        .is_some_and(|(seat, st)| st.allows(seat, None)),
+            ),
+            None => (false, false),
+        }
+    };
+    let grid_open = if versus_live {
+        versus_wild
+    } else {
+        line.grid_open
+    };
     let wildcard = line.wildcard;
     let wildcard_label = line.wildcard_label();
     let branches = &line.branches;
@@ -189,7 +208,10 @@ pub fn ChampionPool() -> Element {
                     }
                 }
                 // Over the search box, so holding the modifiers never moves the tiles.
-                if line.slot.is_some() {
+                // Not during a versus room: grid clicks go to the room then.
+                if versus_live {
+                    {rsx! {}}
+                } else if line.slot.is_some() {
                     div {
                         class: "copy-banner sandbox",
                         title: "Each value clicked or dropped here makes a new line: the selected line with this slot changed, empty steps up to it. Existing branches stay as they are. Click the slot again to empty and unchoose it; clicking a node in the graph or Esc leaves sandbox mode.",
@@ -242,6 +264,7 @@ pub fn ChampionPool() -> Element {
                     title: if editing { format!("{wildcard_label} (value {wildcard}): empty the selected node") } else { format!("{wildcard_label} (value {wildcard}). {branch_hint}+click adds another empty branch even if one exists.") },
                     onclick: move |e: MouseEvent| {
                         match keys::click_kind(e.modifiers()) {
+                            _ if versus_live => act.versus_choose.call(wildcard),
                             _ if slot_chosen => act.choose_for_slot.call(wildcard),
                             keys::ClickKind::Branch => act.add_branch.call(wildcard),
                             keys::ClickKind::Copy => act.copy_branch.call(wildcard),
@@ -301,6 +324,7 @@ pub fn ChampionPool() -> Element {
                                 title: "{title}",
                                 onclick: move |e: MouseEvent| {
                                     match keys::click_kind(e.modifiers()) {
+                                        _ if versus_live => act.versus_choose.call(value),
                                         _ if slot_chosen => act.choose_for_slot.call(value),
                                         keys::ClickKind::Branch => act.add_branch.call(value),
                                         keys::ClickKind::Copy => act.copy_branch.call(value),
@@ -426,6 +450,18 @@ fn champ_tiles(
                 .take(4)
                 .collect();
             tile.ring_names = gs.iter().map(|g| g.name.clone()).collect();
+        }
+    }
+    // Versus: only what this player may choose now.
+    if let Some(s) = ctx.versus.read().as_ref().filter(|s| s.live()) {
+        let allowed = |key: &str| {
+            s.takes_picks()
+                && s.seat()
+                    .zip(s.live_state())
+                    .is_some_and(|(seat, st)| st.allows(seat, Some(key)))
+        };
+        for tile in visible.iter_mut() {
+            tile.selectable = allowed(tile.champion.key);
         }
     }
     visible

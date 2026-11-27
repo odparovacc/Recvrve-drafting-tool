@@ -1293,6 +1293,27 @@ impl DraftTree {
         Ok(())
     }
 
+    /// The line holding `values` from the root (versus mode: a drafted line): follows
+    /// the nodes that already exist (an empty value follows an empty node) and adds the
+    /// rest, even where they break the line (they show as conflicting or unreachable).
+    /// Returns the line's nodes, root excluded. Stops early only if a node is full.
+    pub fn follow_or_add_line(&mut self, values: &[u8]) -> Vec<NodeId> {
+        let mut at = self.root;
+        let mut line = Vec::with_capacity(values.len());
+        for &value in values {
+            let next = match self.child_with_value(at, value) {
+                Some(child) => child,
+                None => match self.insert_raw(at, value, 0, None) {
+                    Ok(n) => n,
+                    Err(_) => break,
+                },
+            };
+            line.push(next);
+            at = next;
+        }
+        line
+    }
+
     /// Swaps the values of `a` and `b`, anywhere in the tree (Alt + drag one node onto the
     /// other). Each keeps its subtree. An empty value takes the form of its new position
     /// (No ban at bans, Empty at picks).

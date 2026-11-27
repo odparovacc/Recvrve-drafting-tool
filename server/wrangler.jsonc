@@ -1,0 +1,39 @@
+// Deploy with `npx wrangler deploy` from this folder (see README.md here).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "recvrve-versus",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-11-01",
+  // Only the versus paths of odparova.cc go to this Worker, so the rest of the site can
+  // be served by something else.
+  "routes": [
+    { "pattern": "odparova.cc/v1/*", "zone_name": "odparova.cc" },
+    { "pattern": "odparova.cc/join/*", "zone_name": "odparova.cc" },
+    { "pattern": "odparova.cc/watch/*", "zone_name": "odparova.cc" }
+  ],
+  "vars": { "PUBLIC_ORIGIN": "https://odparova.cc" },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  // Per address: rooms created, and WebSocket connections opened, per minute.
+  "ratelimits": [
+    { "name": "CREATE_LIMIT", "namespace_id": "4801", "simple": { "limit": 10, "period": 60 } },
+    { "name": "CONNECT_LIMIT", "namespace_id": "4802", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "observability": { "enabled": true },
+  // `npx wrangler dev --env local`: the same Worker with generous limits, for the
+  // end-to-end tests (test/e2e.test.ts), which create many rooms quickly.
+  "env": {
+    "local": {
+      "vars": { "PUBLIC_ORIGIN": "http://127.0.0.1:8787" },
+      "durable_objects": {
+        "bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+      },
+      "ratelimits": [
+        { "name": "CREATE_LIMIT", "namespace_id": "4901", "simple": { "limit": 1000, "period": 60 } },
+        { "name": "CONNECT_LIMIT", "namespace_id": "4902", "simple": { "limit": 1000, "period": 60 } }
+      ]
+    }
+  }
+}

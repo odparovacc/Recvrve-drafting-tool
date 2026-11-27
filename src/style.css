@@ -2345,3 +2345,66 @@ body.dragging-tab, body.dragging-tab * { cursor: grabbing !important; }
 
 /* A panel shown again fades in. */
 .anim-smooth :is(.team, .pool, .groups-panel, .tree-panel, .share-bar) { animation: fade-in 0.2s ease-out; }
+
+/* Versus mode: the status bar under the top bar, the Versus window and its prompts. */
+.versus-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    padding: 6px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    font-size: 13px;
+}
+.vs-title { font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; font-size: 12px; }
+.vs-game, .vs-spectators { color: var(--muted); }
+.vs-players { display: flex; align-items: center; gap: 6px; }
+.vs-player { font-weight: 600; }
+.vs-player.blue { color: var(--blue); }
+.vs-player.red { color: var(--red); }
+.vs-player.offline { opacity: 0.5; text-decoration: line-through; }
+.vs-you { color: var(--muted); font-weight: 400; }
+.vs-vs { color: var(--muted); font-size: 11px; }
+.vs-phase { font-weight: 600; }
+.vs-timer {
+    min-width: 42px;
+    padding: 1px 8px;
+    border-radius: 4px;
+    background: var(--panel-2);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    font-weight: 700;
+}
+.vs-timer.urgent { color: var(--red); }
+.vs-actions { display: flex; gap: 6px; margin-left: auto; }
+.modal.versus-window { max-width: 560px; width: 92vw; align-items: stretch; max-height: 86vh; overflow-y: auto; }
+.vs-section { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.vs-section h3 { margin: 0; font-size: 14px; }
+.vs-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.vs-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.vs-field input, .vs-link {
+    font: inherit;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+}
+.vs-link { flex: 1; min-width: 0; }
+.vs-num { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.vs-num input { width: 56px; font: inherit; padding: 3px 6px; border-radius: 4px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); }
+.vs-hint { margin: 0; font-size: 12px; color: var(--muted); }
+.vs-error { margin: 0; font-size: 12px; color: var(--red); }
+.vs-server summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.vs-sides { flex-direction: row; gap: 10px; }
+.vs-side { flex: 1; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 6px; background: var(--panel-2); border-top: 3px solid var(--border); }
+.vs-side.blue { border-top-color: var(--blue); }
+.vs-side.red { border-top-color: var(--red); }
+.vs-side-label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.vs-side-name { font-weight: 600; }
+.vs-side-state { font-size: 12px; color: var(--muted); }
+.modal.versus-roles { max-width: 620px; align-items: stretch; }
+.vs-role-row { display: flex; align-items: center; gap: 10px; }
+.vs-role-icon { width: 36px; height: 36px; border-radius: 4px; }
+.vs-role-name { flex: 1; font-weight: 600; }

@@ -1324,3 +1324,24 @@ fn swap_values_takes_tags_off_and_restores_them_on_swapping_back() {
     assert_eq!(t.get(p[1]).unwrap().roles(), 0b01000);
     check_invariants(&t);
 }
+
+#[test]
+fn follow_or_add_line_merges_into_what_exists() {
+    let mut t = DraftTree::new();
+    let r = t.root();
+    let l = line(&mut t, r, &[ALISTAR, NO_BAN, ASHE]);
+    // The same start is followed; the rest is added.
+    let got = t.follow_or_add_line(&[ALISTAR, NO_BAN, JAX, ANNIE]);
+    assert_eq!(&got[..2], &l[..2]);
+    assert_eq!(t.get(got[2]).unwrap().parent(), Some(l[1]));
+    assert_eq!(got.len(), 4);
+    // Again: nothing new.
+    let len = t.len();
+    assert_eq!(t.follow_or_add_line(&[ALISTAR, NO_BAN, JAX, ANNIE]), got);
+    assert_eq!(t.len(), len);
+    // A repeat is added anyway, and marked.
+    let bad = t.follow_or_add_line(&[ALISTAR, NO_BAN, JAX, ALISTAR]);
+    assert_eq!(root_cause(&t, bad[3]), Some(Cause::Repeats(l[0])));
+    assert!(t.follow_or_add_line(&[]).is_empty());
+    check_invariants(&t);
+}
