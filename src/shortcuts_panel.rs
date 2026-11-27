@@ -19,8 +19,15 @@ pub type RecordTarget = (Action, Option<usize>);
 const BRANCH_HELP: &str =
     "Add a champion or group as a branch without moving; on release, select the last one clicked";
 
-const FIXED_HELP: [(&str, &str); 4] = [
+/// What a copy click does, for the Help panel and the editor.
+const COPY_HELP: &str = "Copy the selected node and everything below it with the clicked champion or group in its place (into the sibling that already has it)";
+
+const FIXED_HELP: [(&str, &str); 5] = [
     ("Click", "Choose a champion (follows an existing branch)"),
+    (
+        "Click pick/ban slot",
+        "Sandbox mode: champions clicked or dropped there each make a new line (again: empty it)",
+    ),
     ("Middle-click pick", "Edit its role tags"),
     ("Right-click node", "Delete that node and its subtree"),
     ("Esc", "Close popups and editors, then leave fullscreen"),
@@ -148,6 +155,10 @@ pub fn ShortcutsPanel(
                                 title: "Hold {mods.display()} and click",
                                 onclick: move |_| {
                                     recording.set(None);
+                                    if keybinds.peek().copy_click == mods {
+                                        message.set(Some(format!("{} is the copy click. Give that another one first.", mods.display())));
+                                        return;
+                                    }
                                     message.set(None);
                                     keybinds.write().branch_click = mods;
                                     persist(&keybinds.peek(), message);
@@ -161,7 +172,48 @@ pub fn ShortcutsPanel(
                         title: "Back to the default (Shift)",
                         disabled: binds.branch_click == keys::ClickMods::SHIFT,
                         onclick: move |_| {
+                            if keybinds.peek().copy_click == keys::ClickMods::SHIFT {
+                                message.set(Some("Shift is the copy click. Give that another one first.".into()));
+                                return;
+                            }
                             keybinds.write().branch_click = keys::ClickMods::SHIFT;
+                            persist(&keybinds.peek(), message);
+                        },
+                        "Reset"
+                    }
+                }
+                div { class: "kb-row", key: "copy-click",
+                    span { class: "kb-what", "{COPY_HELP} (hold, then click)" }
+                    div { class: "kb-combos",
+                        for mods in keys::ClickMods::options() {
+                            button {
+                                key: "{mods.id()}",
+                                class: if binds.copy_click == mods { "btn small active" } else { "btn small" },
+                                title: "Hold {mods.display()} and click",
+                                onclick: move |_| {
+                                    recording.set(None);
+                                    if keybinds.peek().branch_click == mods {
+                                        message.set(Some(format!("{} is the branch click. Give that another one first.", mods.display())));
+                                        return;
+                                    }
+                                    message.set(None);
+                                    keybinds.write().copy_click = mods;
+                                    persist(&keybinds.peek(), message);
+                                },
+                                "{mods.display()}"
+                            }
+                        }
+                    }
+                    button {
+                        class: "btn small",
+                        title: "Back to the default (Ctrl)",
+                        disabled: binds.copy_click == keys::ClickMods::CTRL,
+                        onclick: move |_| {
+                            if keybinds.peek().branch_click == keys::ClickMods::CTRL {
+                                message.set(Some("Ctrl is the branch click. Give that another one first.".into()));
+                                return;
+                            }
+                            keybinds.write().copy_click = keys::ClickMods::CTRL;
                             persist(&keybinds.peek(), message);
                         },
                         "Reset"
@@ -247,6 +299,7 @@ pub fn ShortcutsPanel(
                         format!("{} + Click Empty", binds.branch_click.display()),
                         "Add another empty branch, even if one exists".to_string(),
                     ),
+                    (format!("{} + Click", binds.copy_click.display()), COPY_HELP.to_string()),
                 ]
                     .into_iter()
                     .chain(FIXED_HELP.iter().map(|(c, w)| (c.to_string(), w.to_string())))

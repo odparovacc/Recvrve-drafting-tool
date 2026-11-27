@@ -210,6 +210,10 @@ pub struct UiSettings {
     pub hide_rgroup_presets: bool,
     /// Tag new picks with the roles of the active role filters (Top, Jungle, ...).
     pub auto_tag_roles: bool,
+    /// The champion search finds every champion, whatever the selection group filters
+    /// let through (the "All" toggle in the search box). Without search text the
+    /// filters apply as usual.
+    pub search_ignores_filters: bool,
     /// Panel sizes, set by dragging the splitters.
     pub layout: Layout,
     /// Champion tile size in pixels (the top bar slider).
@@ -256,6 +260,7 @@ impl Default for UiSettings {
             hide_selection_presets: false,
             hide_rgroup_presets: false,
             auto_tag_roles: false,
+            search_ignores_filters: false,
             layout: Layout::default(),
             tile_size: TILE_DEFAULT,
             theme: crate::theme::DEFAULT_THEME.to_string(),
@@ -431,6 +436,7 @@ mod tests {
             hide_selection_presets: true,
             hide_rgroup_presets: false,
             auto_tag_roles: true,
+            search_ignores_filters: true,
             layout: Layout {
                 side: 300.0,
                 ..Layout::default()

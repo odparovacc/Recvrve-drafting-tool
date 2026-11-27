@@ -167,6 +167,18 @@ pub fn empty_value_for(pos: DraftPos) -> u8 {
     }
 }
 
+/// `line` with `value` at step `k`, padded with empty values up to `k` (see
+/// [`DraftTree::sandbox_place`]).
+fn sandbox_values(line: &[u8], k: usize, value: u8) -> Vec<u8> {
+    let mut values = line.to_vec();
+    while values.len() <= k {
+        let pos = crate::draft::DRAFT_ORDER[values.len()].pos();
+        values.push(empty_value_for(pos));
+    }
+    values[k] = value;
+    values
+}
+
 fn check_value_for_pos(value: u8, pos: DraftPos) -> Result<(), TreeError> {
     if value == NO_BAN && pos.action() != Action::Ban {
         return Err(TreeError::InvalidForPosition);
@@ -404,6 +416,11 @@ impl<'a> LineState<'a> {
             .map(|g| g.value)
     }
 
+    /// Whether fearless locks `champion` at the position being checked.
+    pub fn is_locked(&self, champion: u8) -> bool {
+        self.locked.contains(champion)
+    }
+
     /// Whether `champion` is on the line explicitly.
     pub fn is_taken(&self, champion: u8) -> bool {
         self.taken[usize::from(champion)]
@@ -556,6 +573,15 @@ impl DraftTree {
         if let Some(pos) = self.nodes.get(parent).and_then(|n| n.pos.next()) {
             line.set_locked(self.fearless.locked_at(pos));
         }
+        line
+    }
+
+    /// [`line_state`](Self::line_state) of `base`, with the fearless bans of `pos` applied:
+    /// what may be chosen at `pos` on that line (`pos` may be further down than the step
+    /// after `base`, see [`sandbox_place`](Self::sandbox_place)).
+    pub fn line_state_at(&self, base: NodeId, pos: DraftPos) -> LineState<'_> {
+        let mut line = self.line_state(base);
+        line.set_locked(self.fearless.locked_at(pos));
         line
     }
 
@@ -1273,6 +1299,232 @@ impl DraftTree {
         let copy = self.insert_raw(parent, empty_value_for(pos), roles, Some(index))?;
         self.copy_children(id, copy);
         Ok(copy)
+    }
+
+    /// Copies `id` and everything below it as a sibling holding `value` instead of `id`'s
+    /// own value (Ctrl + click on a tile). Returns the node holding `value`, which is
+    /// selected afterwards.
+    ///
+    /// - If a sibling already holds `value`, the copy is merged into it: branches it
+    ///   doesn't have yet are added, existing ones are followed (see
+    ///   [`merge_children`](Self::merge_children)). `id`'s own value just returns `id`.
+    /// - The empty value always makes a new copy, as empty branches may repeat.
+    /// - `value` doesn't have to fit the line above: like an edit, a value that breaks it
+    ///   (or breaks the copied lines below) makes a conflicting branch, kept and marked
+    ///   (see [`conflicts`](Self::conflicts)). Only a champion fearless locks at this
+    ///   position is refused, as is a parent in a conflicting branch.
+    /// - The copy keeps `id`'s role tags where they fit the new value, as
+    ///   [`set_value`](Self::set_value) does.
+    pub fn copy_branch_with(&mut self, id: NodeId, value: u8) -> Result<NodeId, TreeError> {
+        let node = self.nodes.get(id).ok_or(TreeError::NodeNotFound)?;
+        let parent = node.parent.ok_or(TreeError::RootIsFixed)?;
+        let (pos, old_roles) = (node.pos, node.roles);
+        let value = self.loose_value_for(value, pos)?;
+        if self.line_conflict(parent).is_some() {
+            return Err(TreeError::BelowConflict);
+        }
+        if !is_wildcard(value)
+            && let Some(existing) = self.nodes[parent]
+                .children
+                .iter()
+                .copied()
+                .find(|&c| clashes(self.nodes[c].value, value))
+        {
+            if existing != id {
+                self.merge_children(id, existing);
+            }
+            return Ok(existing);
+        }
+        let index = self.index_in_parent(id) + 1;
+        let copy = self.insert_raw(parent, value, 0, Some(index))?;
+        self.copy_children(id, copy);
+        self.tag_like(copy, old_roles);
+        Ok(copy)
+    }
+
+    /// `value` for a node at `pos` that may break its line (making a conflicting branch):
+    /// the empty value for `pos` if it is empty, refused only if it is unknown, not
+    /// allowed at `pos` or a champion fearless locks there.
+    fn loose_value_for(&self, value: u8, pos: DraftPos) -> Result<u8, TreeError> {
+        let value = if is_wildcard(value) {
+            empty_value_for(pos)
+        } else {
+            value
+        };
+        check_value_for_pos(value, pos)?;
+        if groups::is_group(value) {
+            if self.groups.get(value).is_none() {
+                return Err(TreeError::UnknownValue);
+            }
+        } else if !is_wildcard(value) {
+            if champions::by_value(value).is_none() {
+                return Err(TreeError::UnknownValue);
+            }
+            if self.fearless.locked_at(pos).contains(value) {
+                return Err(TreeError::FearlessLocked);
+            }
+        }
+        Ok(value)
+    }
+
+    /// Gives the new node `id` the role tags `old` of the node it replaces, adjusted to its
+    /// value's role lock as [`set_value`](Self::set_value) does, if they fit.
+    fn tag_like(&mut self, id: NodeId, old: u8) {
+        let value = self.nodes[id].value;
+        if old == 0 && self.role_limit(value) == crate::roles::ALL {
+            return;
+        }
+        let limit = self.role_limit(value);
+        let wanted = match (old & limit, limit) {
+            (0, crate::roles::ALL) => old,
+            (0, lock) => lock,
+            (narrowed, _) => narrowed,
+        };
+        if wanted != 0 && self.can_tag(id) && self.roles_fit(id, wanted, true).is_ok() {
+            self.nodes[id].roles = wanted;
+        }
+    }
+
+    /// Copies the branches below `from` into `into`: a child whose value `into` already has
+    /// is followed and merged further down, any other is copied with everything below it.
+    /// Empty children pair up in order (the first empty with the first empty, ...). Nodes
+    /// already in `into` keep their role tags. A node that has no room for another child
+    /// (see [`MAX_CHILDREN`]) leaves the rest out.
+    fn merge_children(&mut self, from: NodeId, into: NodeId) {
+        let mut stack = vec![(from, into)];
+        while let Some((src, dst)) = stack.pop() {
+            let mut empties_used = 0;
+            for c in self.nodes[src].children.clone() {
+                let value = self.nodes[c].value;
+                let existing = if is_wildcard(value) {
+                    let found = self.nodes[dst]
+                        .children
+                        .iter()
+                        .copied()
+                        .filter(|&d| is_wildcard(self.nodes[d].value))
+                        .nth(empties_used);
+                    if found.is_some() {
+                        empties_used += 1;
+                    }
+                    found
+                } else {
+                    self.nodes[dst]
+                        .children
+                        .iter()
+                        .copied()
+                        .find(|&d| self.nodes[d].value == value)
+                };
+                match existing {
+                    Some(d) => stack.push((c, d)),
+                    None => {
+                        let roles = self.nodes[c].roles;
+                        if let Ok(d) = self.insert_raw(dst, value, roles, None) {
+                            self.copy_children(c, d);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sandbox mode (see the README): the line through `bottom` with `value` at step `k`
+    /// (0 for blue ban 1), as a new line in the tree. It ends at `bottom`'s step or at `k`,
+    /// whichever is later; steps between `bottom` and `k` are empty (No ban, Empty).
+    ///
+    /// The new line shares the line above step `k` and branches there, as late as
+    /// possible. From there on it follows nodes that already hold a champion or group,
+    /// since a sibling can't repeat one, but never an empty node: existing empty nodes
+    /// are neither filled nor reused, so an empty step always starts new nodes. A line
+    /// that exists with nothing empty below step `k` just returns its end; the same value
+    /// at `k` returns `bottom`. Copied nodes keep their role tags; the new node at `k`
+    /// keeps the replaced node's where they fit.
+    ///
+    /// Unlike the copy click, nothing that breaks the line is allowed (see
+    /// [`sandbox_check`](Self::sandbox_check)). Returns the end of the new line.
+    pub fn sandbox_place(
+        &mut self,
+        bottom: NodeId,
+        k: usize,
+        value: u8,
+    ) -> Result<NodeId, TreeError> {
+        if !self.contains(bottom) {
+            return Err(TreeError::NodeNotFound);
+        }
+        let path = self.path(bottom);
+        let line: Vec<u8> = path[1..].iter().map(|&n| self.nodes[n].value).collect();
+        let step = line.len();
+        self.sandbox_check(&line, k, value)?;
+        let pos = crate::draft::DRAFT_ORDER[k].pos();
+        let value = self.loose_value_for(value, pos)?;
+        if k < step && line[k] == value && !is_wildcard(value) {
+            return Ok(bottom);
+        }
+        let start = k.min(step);
+        let mut at = path[start];
+        if self.line_conflict(at).is_some() {
+            return Err(TreeError::BelowConflict);
+        }
+        let values = sandbox_values(&line, k, value);
+        for (i, &v) in values.iter().enumerate().skip(start) {
+            let existing = if is_wildcard(v) {
+                None
+            } else {
+                self.nodes[at]
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|&c| self.nodes[c].value == v)
+            };
+            at = match existing {
+                Some(c) => c,
+                None => {
+                    let original = (i < step).then(|| path[i + 1]);
+                    if i == k {
+                        // Right after the node it stands in for.
+                        let index = original.map(|o| self.index_in_parent(o) + 1);
+                        let n = self.insert_raw(at, v, 0, index)?;
+                        if let Some(o) = original {
+                            let roles = self.nodes[o].roles;
+                            self.tag_like(n, roles);
+                        }
+                        n
+                    } else {
+                        let roles = original.map_or(0, |o| self.nodes[o].roles);
+                        self.insert_raw(at, v, roles, None)?
+                    }
+                }
+            };
+        }
+        Ok(at)
+    }
+
+    /// Whether [`sandbox_place`](Self::sandbox_place) may put `value` at step `k` of a
+    /// line holding `line`: a known value allowed there, not locked by fearless, and the
+    /// line with it must not break (a champion twice, a group with no champions left)
+    /// anywhere it didn't already.
+    pub fn sandbox_check(&self, line: &[u8], k: usize, value: u8) -> Result<(), TreeError> {
+        let pos = crate::draft::DRAFT_ORDER
+            .get(k)
+            .ok_or(TreeError::DraftComplete)?
+            .pos();
+        let value = self.loose_value_for(value, pos)?;
+        let first_break = |values: &[u8]| -> Option<(usize, TreeError)> {
+            let mut state = LineState::new(&self.groups);
+            for (i, &v) in values.iter().enumerate() {
+                if let Err(e) = state.check(v) {
+                    return Some((i, e));
+                }
+                state.push(v);
+            }
+            None
+        };
+        match (
+            first_break(&sandbox_values(line, k, value)),
+            first_break(line),
+        ) {
+            (Some((i, e)), old) if old.is_none_or(|(j, _)| i < j) => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// Copies the line from the first draft action down to `id` as a new branch of the

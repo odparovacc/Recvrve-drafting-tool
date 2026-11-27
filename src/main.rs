@@ -774,6 +774,30 @@ fn App() -> Element {
     // `line_info` doesn't read `tree_info`: a memo read while it is stale recomputes on the
     // spot and then again in its own task, so the marks would be computed twice per edit.
     let tree_info = use_memo(move || ui::TreeInfo::compute(&tree.read()));
+    // The copy click modifiers (Ctrl by default) are held: the grid shows what copying the
+    // selected branch with another value allows (see `LineInfo::copying`).
+    let mut copy_held = use_signal(|| false);
+    // Sandbox mode (Ctrl + Shift + \, or clicking a pick or ban slot in a team panel):
+    // values put into the slots each make a new line (see `DraftTree::sandbox_place`),
+    // and Delete empties nodes instead of removing them. Clicking a node in the graph,
+    // Esc, another tab or follow mode leave it.
+    let mut sandbox = use_signal(|| false);
+    // The slot chosen in sandbox mode (its step in the draft order): the next grid click
+    // or drop goes there. None: grid clicks work as usual, below the selected node.
+    let mut chosen_slot = use_signal(|| None::<usize>);
+    let mut leave_sandbox = move || {
+        if *sandbox.peek() {
+            sandbox.set(false);
+        }
+        if chosen_slot.peek().is_some() {
+            chosen_slot.set(None);
+        }
+    };
+    use_effect(move || {
+        let _ = active_tab();
+        let _ = follow.read().is_some();
+        leave_sandbox();
+    });
     let line_info = use_memo(move || {
         ui::LineInfo::compute(
             &tree.read(),
@@ -781,6 +805,8 @@ fn App() -> Element {
             follow.read().as_ref(),
             set_mode(),
             edit_unreachable(),
+            copy_held(),
+            if sandbox() { chosen_slot() } else { None },
         )
     });
     let (step, following) = {
@@ -911,6 +937,137 @@ fn App() -> Element {
             }
             Err(TreeError::RootIsFixed) => {}
             Err(e) => error.set(Some(format!("Could not duplicate: {e}."))),
+        }
+    };
+
+    // Ctrl + click (the copy click, see keys.rs): copies each selected node and everything
+    // below it as a sibling holding `value`, or merges it into the sibling that already
+    // holds it, then selects those nodes. One undo step.
+    let mut copy_branch = move |value: u8| {
+        if follow.peek().is_some() {
+            return;
+        }
+        set_mode.set(false);
+        let nodes = selection();
+        let before = snapshot();
+        let (results, changed) = {
+            let mut t = tree.write();
+            let len = t.len();
+            let results: Vec<Result<NodeId, TreeError>> = nodes
+                .iter()
+                .map(|&n| t.copy_branch_with(n, value))
+                .collect();
+            (results, t.len() != len)
+        };
+        if changed {
+            commit(before, ChangeKind::Edit);
+        }
+        let targets: Vec<NodeId> = results
+            .iter()
+            .filter_map(|r| r.as_ref().ok().copied())
+            .collect();
+        let errors: Vec<&TreeError> = results
+            .iter()
+            .filter_map(|r| r.as_ref().err())
+            .filter(|e| **e != TreeError::RootIsFixed)
+            .collect();
+        if let Some(e) = errors.first() {
+            let why = match e {
+                TreeError::FearlessLocked => "fearless locks this champion there".to_string(),
+                TreeError::BelowConflict => "the branch above conflicts".to_string(),
+                other => other.to_string(),
+            };
+            show_notice(if nodes.len() > 1 {
+                format!(
+                    "{} of the {} selected nodes couldn't be copied: {why}.",
+                    errors.len(),
+                    nodes.len()
+                )
+            } else {
+                format!("Couldn't copy this branch: {why}.")
+            });
+        }
+        if let Some((&first, rest)) = targets.split_first() {
+            let mut rest: Vec<NodeId> = rest.to_vec();
+            rest.dedup();
+            rest.retain(|&n| n != first);
+            extra.set(rest);
+            cursor.set(first);
+        }
+    };
+
+    // Sandbox mode, a grid click or drop with a slot chosen: the selected line with
+    // `value` in that slot becomes a new line, which is selected; the slot stays chosen,
+    // so more values make more alternatives.
+    let mut choose_for_slot = move |value: u8| {
+        let Some(k) = chosen_slot() else {
+            return;
+        };
+        if follow.peek().is_some() {
+            return;
+        }
+        set_mode.set(false);
+        let c = cursor();
+        let before = snapshot();
+        let (result, changed) = {
+            let mut t = tree.write();
+            let len = t.len();
+            let result = t.sandbox_place(c, k, value);
+            (result, t.len() != len)
+        };
+        if changed {
+            commit(before, ChangeKind::Edit);
+        }
+        match result {
+            Ok(n) => {
+                extra.set(Vec::new());
+                cursor.set(n);
+            }
+            Err(e) => {
+                let why = match e {
+                    TreeError::FearlessLocked => "fearless locks this champion there".to_string(),
+                    TreeError::ValueUsedOnPath => "it is already on this line".to_string(),
+                    TreeError::GroupExhausted => "the line has no champion of it left".to_string(),
+                    TreeError::BelowConflict => "the line above it conflicts".to_string(),
+                    other => other.to_string(),
+                };
+                show_notice(format!("Couldn't put this value in that slot: {why}."));
+            }
+        }
+    };
+
+    // A click on a pick or ban slot in a team panel: enters sandbox mode with that slot
+    // chosen. Clicking the chosen slot again unchooses it (grid clicks work as usual
+    // again) and clears it: a filled slot's node is set to the empty value in place
+    // (No ban, Empty), keeping everything below, as Delete does in sandbox mode.
+    let mut click_slot = move |k: usize| {
+        if follow.peek().is_some() {
+            return;
+        }
+        if !*sandbox.peek() {
+            sandbox.set(true);
+        }
+        if *chosen_slot.peek() != Some(k) {
+            chosen_slot.set(Some(k));
+            return;
+        }
+        chosen_slot.set(None);
+        let path = tree.read().path(cursor());
+        let Some(&node) = path.get(k + 1) else {
+            return;
+        };
+        if tree
+            .read()
+            .get(node)
+            .is_some_and(|n| n.value() == EMPTY || n.value() == NO_BAN)
+        {
+            return;
+        }
+        let before = snapshot();
+        let result = tree.write().set_empty(node);
+        match result {
+            Ok(()) => commit(before, ChangeKind::Edit),
+            Err(e) => show_notice(format!("Couldn't clear this slot: {e}.")),
         }
     };
 
@@ -1721,6 +1878,26 @@ fn App() -> Element {
     // Delete: removes every selected node's branch and selects the active one's parent.
     let mut delete_selection = move || {
         let nodes = selection();
+        // Sandbox mode: the nodes become empty (No ban, Empty); nothing is removed.
+        if *sandbox.peek() {
+            let before = snapshot();
+            let mut changed = false;
+            {
+                let mut t = tree.write();
+                for &n in &nodes {
+                    let filled = t.get(n).is_some_and(|x| {
+                        x.parent().is_some() && x.value() != EMPTY && x.value() != NO_BAN
+                    });
+                    if filled && t.set_empty(n).is_ok() {
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                commit(before, ChangeKind::Edit);
+            }
+            return;
+        }
         let Some(parent) = tree.peek().get(nodes[0]).and_then(|n| n.parent()) else {
             return;
         };
@@ -2924,6 +3101,11 @@ fn App() -> Element {
                 }
             }
             DeleteNode => delete_selection(),
+            ToggleSandbox => {
+                let on = !*sandbox.peek();
+                sandbox.set(on);
+                chosen_slot.set(None);
+            }
             ToggleFilter(n) => {
                 // Counts only the filter buttons that are shown.
                 let hide = ui_settings.peek().hide_selection_presets;
@@ -2966,6 +3148,7 @@ fn App() -> Element {
                     || rgroup_editor_open()
                     || sel_editor_open()
                     || tab_menu.read().is_some()
+                    || sandbox()
                     || window_close_confirm.read().is_some();
                 if !anything_open && fullscreen() {
                     set_fullscreen(false);
@@ -2992,6 +3175,7 @@ fn App() -> Element {
                 theme_editor_open.set(false);
                 theme_preview.set(None);
                 tab_menu.set(None);
+                leave_sandbox();
                 window_close_confirm.set(None);
                 close_roles();
             }
@@ -3035,6 +3219,15 @@ fn App() -> Element {
                 drag::Gesture::MoveTab { from, to, after } => {
                     tabs::move_tab(&mut tab_list.write(), from, to, after);
                 }
+                drag::Gesture::DropSlot { value, step } => {
+                    // A tile dropped on a slot: sandbox mode with that slot chosen, then
+                    // the value goes there.
+                    if follow.peek().is_none() && step < DRAFT_ORDER.len() {
+                        sandbox.set(true);
+                        chosen_slot.set(Some(step));
+                        choose_for_slot(value);
+                    }
+                }
                 drag::Gesture::DropValue { value, target } => {
                     // The node dropped on becomes the active one and takes the value.
                     if tree.peek().contains(target) && target != tree.peek().root() {
@@ -3051,6 +3244,11 @@ fn App() -> Element {
         while let Some(event) = keys::next(&mut listener).await {
             match event {
                 keys::Event::Action(action) => on_key(action),
+                keys::Event::CopyHeld(on) => {
+                    if *copy_held.peek() != on {
+                        copy_held.set(on);
+                    }
+                }
                 keys::Event::BranchRelease => {
                     // Only a node that still exists: the tree can't change while Shift is
                     // held, since every other shortcut is off then, but stay safe.
@@ -3163,6 +3361,16 @@ fn App() -> Element {
     let act = ui::Act {
         follow_enter: use_callback(move |v: u8| follow_enter(v)),
         show_notice: use_callback(move |m: String| show_notice(m)),
+        // At the start node there is nothing to copy: an ordinary click.
+        choose_for_slot: use_callback(move |v: u8| choose_for_slot(v)),
+        click_slot: use_callback(move |k: usize| click_slot(k)),
+        copy_branch: use_callback(move |v: u8| {
+            if cursor() == tree.peek().root() && extra.peek().is_empty() {
+                choose(v)
+            } else {
+                copy_branch(v)
+            }
+        }),
         update_counters: use_callback(move |()| {
             if counter_update.peek().is_some() {
                 return;
@@ -3334,6 +3542,8 @@ fn App() -> Element {
         info: tree_info,
         graph: graph_layout,
         entering,
+        sandbox,
+        chosen_slot,
         counter_data,
         counter_update,
         graph_center,
@@ -3345,7 +3555,11 @@ fn App() -> Element {
         style { {font_face_css()} }
         style { {STYLE} }
         div {
-            class: if easter_eggs() { "app {theme} {bg_class} {view_class} {anim_class} eggs-on" } else { "app {theme} {bg_class} {view_class} {anim_class}" },
+            class: {
+                let eggs = if easter_eggs() { " eggs-on" } else { "" };
+                let sandbox_class = if sandbox() { " sandbox" } else { "" };
+                format!("app {theme} {bg_class} {view_class} {anim_class}{eggs}{sandbox_class}")
+            },
             id: "app-root",
             style: "{theme_css} {settings.layout.css(settings.graph_vertical)} --tile: {settings.tile_size}px;",
             ui::top_bar::TopBar {}
@@ -3492,6 +3706,13 @@ pub(crate) fn TeamPanel(
     /// [`SlotCounters`]); none keeps the names (as in the node preview).
     #[props(default)]
     counters: Option<Vec<Option<SlotCounters>>>,
+    /// A slot chosen for the next grid click instead of the next step (see
+    /// `LineInfo::slot`): it gets the active highlight.
+    #[props(default)]
+    chosen: Option<usize>,
+    /// Left click on a slot, by its step (see `App`'s `click_slot`). None in previews.
+    #[props(default)]
+    on_slot: Option<EventHandler<usize>>,
     /// The team's name; empty for "Blue Team" / "Red Team".
     #[props(default)]
     name: String,
@@ -3567,8 +3788,10 @@ pub(crate) fn TeamPanel(
                         key: "ban{idx}",
                         step: idx,
                         value: values.get(idx).copied(),
-                        active: idx == step,
+                        active: idx == chosen.unwrap_or(step),
+                        chosen: chosen == Some(idx),
                         label: format!("B{}", n + 1),
+                        on_slot,
                         node: None,
                         tags: 0,
                         added: added.get(idx).copied().unwrap_or(false),
@@ -3582,8 +3805,10 @@ pub(crate) fn TeamPanel(
                         key: "pick{idx}",
                         step: idx,
                         value: values.get(idx).copied(),
-                        active: idx == step,
+                        active: idx == chosen.unwrap_or(step),
+                        chosen: chosen == Some(idx),
                         label: format!("Pick {}", n + 1),
+                        on_slot,
                         node: ids.get(idx).copied(),
                         tags: tags.get(idx).copied().unwrap_or(0),
                         added: added.get(idx).copied().unwrap_or(false),
@@ -3675,6 +3900,12 @@ fn Slot(
     /// The counter picks shown instead of the champion's name (picks only).
     #[props(default)]
     counters: Option<SlotCounters>,
+    /// Left click: choose this slot for the next grid click (see `TeamPanel::on_slot`).
+    #[props(default)]
+    on_slot: Option<EventHandler<usize>>,
+    /// This slot was clicked and is chosen (not just the next step).
+    #[props(default)]
+    chosen: bool,
     on_roles: EventHandler<(NodeId, f64, f64)>,
 ) -> Element {
     let ctx = use_context::<ViewContext>();
@@ -3714,8 +3945,25 @@ fn Slot(
 
     rsx! {
         div {
-            class: "slot {kind} {state} {banned}",
-            title: if node.is_some() { format!("{tooltip}\nRoles: {}\nMiddle-click: edit role tags", roles::describe(tags)) } else { tooltip },
+            class: if on_slot.is_some() { "slot {kind} {state} {banned} choosable" } else { "slot {kind} {state} {banned}" },
+            // A drop target for tiles (see drag.rs).
+            "data-slot-step": if on_slot.is_some() { Some(step.to_string()) } else { None },
+            title: {
+                let base = if node.is_some() { format!("{tooltip}\nRoles: {}\nMiddle-click: edit role tags", roles::describe(tags)) } else { tooltip };
+                let click = match (on_slot.is_some(), chosen, value.is_some()) {
+                    (false, _, _) => String::new(),
+                    (true, false, _) => "Click (or drop a champion here): sandbox mode, each value put here makes a new line".to_string(),
+                    (true, true, true) => "Click again: empty this slot and unchoose it".to_string(),
+                    (true, true, false) => "Click again: unchoose it".to_string(),
+                };
+                [base, click].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+            },
+            onclick: move |e: MouseEvent| {
+                if let Some(handler) = on_slot {
+                    e.stop_propagation();
+                    handler.call(step);
+                }
+            },
             onmousedown: move |e: MouseEvent| {
                 if let Some(id) = node
                     && e.trigger_button() == Some(dioxus::html::input_data::MouseButton::Auxiliary)

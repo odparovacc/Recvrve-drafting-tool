@@ -97,6 +97,9 @@ pub struct Ctx {
     /// The nodes the last edit added (smooth profile), for the graph's and the team
     /// panels' entrance animations.
     pub entering: Memo<tree_view::Entering>,
+    /// Sandbox mode, and the slot chosen in it (see `App`).
+    pub sandbox: Signal<bool>,
+    pub chosen_slot: Signal<Option<usize>>,
     /// Counter picks for the team panels (see `counters`).
     pub counter_data: Signal<std::rc::Rc<crate::counters::Counters>>,
     /// A counter data update in progress: requests done, of all.
@@ -114,6 +117,13 @@ pub struct Ctx {
 pub struct Act {
     pub follow_enter: Callback<u8>,
     pub show_notice: Callback<String>,
+    /// Ctrl + click on a tile (the copy click): copies every selected node's branch with
+    /// that value in its place (see `DraftTree::copy_branch_with`).
+    pub copy_branch: Callback<u8>,
+    /// A grid click while a slot is chosen in a team panel (see `LineInfo::slot`).
+    pub choose_for_slot: Callback<u8>,
+    /// A left click on a pick or ban slot in a team panel, by its step.
+    pub click_slot: Callback<usize>,
     /// Downloads the current patch's counter data (see `counters::download`).
     pub update_counters: Callback<()>,
     pub save_settings: Callback<()>,
@@ -221,6 +231,16 @@ pub struct LineInfo {
     /// Set mode on a node other than the root: the grid offers values for the selected
     /// node itself, from its parent.
     pub editing: bool,
+    /// The copy click modifiers are held (Ctrl by default) and the selected node isn't the
+    /// root: a tile click copies the selected branch with that value in its place, so the
+    /// grid works from the selected node's parent like set mode, and only fearless locks
+    /// disable champions (see `DraftTree::copy_branch_with`).
+    pub copying: bool,
+    /// The slot chosen in sandbox mode (its step in the draft order): the grid works for
+    /// that step, from the line above it (an earlier step) or from the selected node (the
+    /// next step or later, with empty steps in between), and only values
+    /// `DraftTree::sandbox_check` allows are enabled. Not in follow mode.
+    pub slot: Option<usize>,
     pub grid_base: NodeId,
     pub grid_step: usize,
     /// Values that already have a branch from the grid's state (in follow mode: the values
@@ -248,6 +268,8 @@ impl LineInfo {
         follow: Option<&follow::Follow>,
         set_mode: bool,
         edit_unreachable: bool,
+        copy_held: bool,
+        chosen_slot: Option<usize>,
     ) -> LineInfo {
         let LineData {
             values,
@@ -261,15 +283,32 @@ impl LineInfo {
         let step = values.len();
         let following = follow.is_some();
         let follow_options: Vec<u8> = follow.map(|f| f.options(t)).unwrap_or_default();
-        let editing = set_mode && cursor != t.root();
-        let grid_base = if editing {
-            t.get(cursor).and_then(|n| n.parent()).unwrap_or(cursor)
-        } else {
-            cursor
+        let slot = chosen_slot.filter(|&k| !following && k < DRAFT_ORDER.len());
+        let editing = set_mode && cursor != t.root() && slot.is_none();
+        let copying = copy_held && !following && cursor != t.root() && slot.is_none();
+        let from_parent = editing || copying;
+        let grid_base = match slot {
+            // The node above the slot's node: the root or an earlier node on the line.
+            Some(k) if k < step => {
+                if k == 0 {
+                    t.root()
+                } else {
+                    path_ids[k - 1]
+                }
+            }
+            Some(_) => cursor,
+            None if from_parent => t.get(cursor).and_then(|n| n.parent()).unwrap_or(cursor),
+            None => cursor,
         };
-        let grid_step = if editing { step - 1 } else { step };
+        let grid_step = match slot {
+            Some(k) => k,
+            None if from_parent => step - 1,
+            None => step,
+        };
         let branches: Vec<u8> = if following {
             follow_options.clone()
+        } else if slot.is_some_and(|k| k > step) {
+            Vec::new()
         } else {
             t.get(grid_base)
                 .map(|n| {
@@ -290,6 +329,16 @@ impl LineInfo {
             && (!cursor_unreachable || edit_unreachable);
         let grid_open = if following {
             current.is_some()
+        } else if let Some(k) = slot {
+            if k < step {
+                t.line_conflict(grid_base).is_none()
+                    && (edit_unreachable || !t.line_unreachable(grid_base))
+            } else {
+                can_extend
+            }
+        } else if copying {
+            t.line_conflict(grid_base).is_none()
+                && (edit_unreachable || !t.line_unreachable(grid_base))
         } else if editing {
             true
         } else {
@@ -308,7 +357,10 @@ impl LineInfo {
                 step.number
             )
         };
-        let set_target = if editing {
+        let set_target = if let Some(k) = slot {
+            let s = DRAFT_ORDER[k];
+            format!("{} {} {}", s.team.label(), s.action.label(), s.number)
+        } else if from_parent {
             node_name(cursor)
         } else {
             String::new()
@@ -327,6 +379,8 @@ impl LineInfo {
             following,
             follow_options,
             editing,
+            copying,
+            slot,
             grid_base,
             grid_step,
             branches,
@@ -340,13 +394,19 @@ impl LineInfo {
         }
     }
 
-    /// The values the grid works from: the line, without the selected node in set mode.
-    pub fn grid_values(&self) -> &[u8] {
-        if self.editing {
-            &self.values[..self.step - 1]
-        } else {
-            &self.values
+    /// What may be chosen at the grid's step: the line at the grid's base, with that
+    /// step's fearless bans.
+    pub fn grid_state<'a>(&self, t: &'a DraftTree) -> crate::tree::LineState<'a> {
+        match DRAFT_ORDER.get(self.grid_step) {
+            Some(s) => t.line_state_at(self.grid_base, s.pos()),
+            None => t.next_line_state(self.grid_base),
         }
+    }
+
+    /// The values the grid works from: the line above the grid's step (without the
+    /// selected node in set mode, cut at a chosen earlier slot).
+    pub fn grid_values(&self) -> &[u8] {
+        &self.values[..self.grid_step.min(self.values.len())]
     }
 
     pub fn wildcard_label(&self) -> &'static str {

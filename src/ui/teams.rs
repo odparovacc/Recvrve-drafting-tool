@@ -66,6 +66,8 @@ pub fn TeamColumn(team: Team) -> Element {
             },
             tags: l.path_roles.clone(),
             role_slots: l.role_slots[i].clone(),
+            chosen: l.slot,
+            on_slot: act.click_slot,
             counters: Some(slot_counters(&counter_data.read(), &tree.read(), team, &l.values, &l.path_roles)),
             on_roles: act.open_roles,
         }

@@ -64,6 +64,8 @@ pub enum Action {
     DuplicateLine,
     /// Copy that line and everything below the selected node.
     DuplicateLineAndBranch,
+    /// Sandbox mode on or off (see the README).
+    ToggleSandbox,
     ToggleFullscreen,
     /// Open or close the Help panel.
     Help,
@@ -126,6 +128,7 @@ impl Action {
             DuplicateBranch,
             DuplicateLine,
             DuplicateLineAndBranch,
+            ToggleSandbox,
             DeleteNode,
             ToggleHidden,
             ShowAllHidden,
@@ -197,6 +200,7 @@ impl Action {
             DuplicateBranch => "dup-branch".into(),
             DuplicateLine => "dup-line".into(),
             DuplicateLineAndBranch => "dup-all".into(),
+            ToggleSandbox => "sandbox".into(),
             ToggleFullscreen => "fullscreen".into(),
             Help => "help".into(),
             ToggleHidden => "hide-branches".into(),
@@ -271,6 +275,9 @@ impl Action {
             DuplicateLineAndBranch => {
                 "Duplicate that line and everything below the selected node".into()
             }
+            ToggleSandbox => {
+                "Sandbox mode: values put into the side panel slots each make a new line".into()
+            }
             ToggleFullscreen => {
                 "Fullscreen: only champions, groups and the graph (Esc leaves it)".into()
             }
@@ -338,6 +345,7 @@ impl Action {
             DuplicateBranch => vec!["Ctrl+D".into()],
             DuplicateLine => vec!["Ctrl+Alt+D".into()],
             DuplicateLineAndBranch => vec!["Ctrl+Shift+D".into()],
+            ToggleSandbox => vec!["Ctrl+Shift+Backslash".into()],
             ToggleFullscreen => vec!["F11".into()],
             Help => vec!["F1".into()],
             ToggleHidden => vec!["Ctrl+H".into()],
@@ -519,6 +527,9 @@ impl Combo {
         if self.key == "Backquote" {
             *parts.last_mut().unwrap() = "`";
         }
+        if self.key == "Backslash" {
+            *parts.last_mut().unwrap() = "\\";
+        }
         parts.join(" + ")
     }
 }
@@ -558,6 +569,20 @@ pub struct Keybinds {
     map: HashMap<Action, Vec<Combo>>,
     /// Held while clicking a tile to add it as a branch without moving.
     pub branch_click: ClickMods,
+    /// Held while clicking a tile to copy the selected node's branch with that value in
+    /// its place (see `DraftTree::copy_branch_with`). Never the same as `branch_click`.
+    pub copy_click: ClickMods,
+}
+
+/// What a tile click does, by the modifiers held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClickKind {
+    /// Follow or add the value below the selected node.
+    Choose,
+    /// Add it as a branch without moving (Shift by default).
+    Branch,
+    /// Copy the selected node's branch with the value in its place (Ctrl by default).
+    Copy,
 }
 
 /// Modifier keys held during a click. Cmd counts as Ctrl.
@@ -580,6 +605,16 @@ impl ClickMods {
         alt: false,
         shift: true,
     };
+    pub const CTRL: ClickMods = ClickMods {
+        ctrl: true,
+        alt: false,
+        shift: false,
+    };
+
+    /// How many modifiers these are.
+    fn count(self) -> usize {
+        usize::from(self.ctrl) + usize::from(self.alt) + usize::from(self.shift)
+    }
 
     /// The choices for the branch click, in the order the editor lists them.
     pub fn options() -> Vec<ClickMods> {
@@ -633,6 +668,39 @@ impl ClickMods {
     }
 }
 
+impl Keybinds {
+    /// What a tile click with these modifiers held does. When both the branch and the copy
+    /// modifiers are held (say Ctrl + Shift with the defaults), the one with more
+    /// modifiers wins, the branch click on a tie. The JavaScript in [`LISTENER`] decides
+    /// the same way.
+    pub fn click_kind(&self, ctrl: bool, alt: bool, shift: bool) -> ClickKind {
+        let branch = self.branch_click.held_in(ctrl, alt, shift);
+        let copy = self.copy_click.held_in(ctrl, alt, shift);
+        match (branch, copy) {
+            (true, true) if self.copy_click.count() > self.branch_click.count() => ClickKind::Copy,
+            (true, _) => ClickKind::Branch,
+            (false, true) => ClickKind::Copy,
+            (false, false) => ClickKind::Choose,
+        }
+    }
+
+    /// `copy` as the copy click, or the first choice that isn't the branch click.
+    fn copy_or_free(&self, copy: ClickMods) -> ClickMods {
+        if copy != self.branch_click {
+            return copy;
+        }
+        ClickMods::options()
+            .into_iter()
+            .find(|&m| m != self.branch_click && m == ClickMods::CTRL)
+            .or_else(|| {
+                ClickMods::options()
+                    .into_iter()
+                    .find(|&m| m != self.branch_click)
+            })
+            .expect("there are several choices")
+    }
+}
+
 impl Default for Keybinds {
     fn default() -> Self {
         Keybinds {
@@ -641,6 +709,7 @@ impl Default for Keybinds {
                 .map(|a| (a, a.defaults()))
                 .collect(),
             branch_click: ClickMods::SHIFT,
+            copy_click: ClickMods::CTRL,
         }
     }
 }
@@ -654,6 +723,13 @@ struct KeybindsFile {
         skip_serializing_if = "Option::is_none"
     )]
     branch_click: Option<String>,
+    /// Modifiers for copying the selected branch with another value, such as `Ctrl`.
+    #[serde(
+        default,
+        rename = "copy-click",
+        skip_serializing_if = "Option::is_none"
+    )]
+    copy_click: Option<String>,
     #[serde(default)]
     bindings: serde_json::Map<String, serde_json::Value>,
 }
@@ -813,7 +889,33 @@ impl Keybinds {
                 ClickMods::SHIFT
             }),
         };
-        Ok((Keybinds { map, branch_click }, problems))
+        let mut binds = Keybinds {
+            map,
+            branch_click,
+            copy_click: ClickMods::CTRL,
+        };
+        let copy_click = match file.copy_click.as_deref() {
+            None => ClickMods::CTRL,
+            Some(text) => ClickMods::parse(text).unwrap_or_else(|| {
+                problems.push(format!(
+                    "copy-click: \"{text}\" is not one of {}",
+                    ClickMods::options()
+                        .iter()
+                        .map(|m| m.id())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+                ClickMods::CTRL
+            }),
+        };
+        if copy_click == branch_click && file.copy_click.is_some() {
+            problems.push(format!(
+                "copy-click: {} is already the branch click",
+                copy_click.id()
+            ));
+        }
+        binds.copy_click = binds.copy_or_free(copy_click);
+        Ok((binds, problems))
     }
 
     /// The file contents: every action with its combos.
@@ -829,6 +931,7 @@ impl Keybinds {
         }
         let file = KeybindsFile {
             branch_click: Some(self.branch_click.id()),
+            copy_click: Some(self.copy_click.id()),
             bindings,
         };
         serde_json::to_string_pretty(&file).expect("keybinds serialize") + "\n"
@@ -936,15 +1039,25 @@ pub fn hint(action: Action) -> Option<String> {
     CURRENT.read().ok()?.get(action).first().map(Combo::display)
 }
 
-/// Whether a tile click with `mods` adds a branch without moving.
-pub fn is_branch_click(mods: dioxus::prelude::Modifiers) -> bool {
+/// What a tile click with `mods` held does (see [`Keybinds::click_kind`]).
+pub fn click_kind(mods: dioxus::prelude::Modifiers) -> ClickKind {
     use dioxus::prelude::Modifiers;
-    let branch = CURRENT.read().map_or(ClickMods::SHIFT, |c| c.branch_click);
-    branch.held_in(
+    let (ctrl, alt, shift) = (
         mods.intersects(Modifiers::CONTROL | Modifiers::META),
         mods.contains(Modifiers::ALT),
         mods.contains(Modifiers::SHIFT),
-    )
+    );
+    CURRENT
+        .read()
+        .map_or(ClickKind::Choose, |c| c.click_kind(ctrl, alt, shift))
+}
+
+/// The copy click modifiers for people, such as `Ctrl`.
+pub fn copy_click_hint() -> String {
+    CURRENT
+        .read()
+        .map_or(ClickMods::CTRL, |c| c.copy_click)
+        .display()
 }
 
 /// The branch click modifiers for people, such as `Shift`.
@@ -972,13 +1085,17 @@ pub fn set_current(binds: &Keybinds) {
 /// Makes `binds` the bindings the webview acts on.
 pub fn send_to_webview(binds: &Keybinds) {
     set_current(binds);
-    let b = binds.branch_click;
+    let (b, c) = (binds.branch_click, binds.copy_click);
     document::eval(&format!(
-        "window.__recvrveKeys = {}; window.__recvrveBranch = {{ctrl: {}, alt: {}, shift: {}}};",
+        "window.__recvrveKeys = {}; window.__recvrveBranch = {{ctrl: {}, alt: {}, shift: {}}}; \
+         window.__recvrveCopy = {{ctrl: {}, alt: {}, shift: {}}};",
         binds.js_table(),
         b.ctrl,
         b.alt,
-        b.shift
+        b.shift,
+        c.ctrl,
+        c.alt,
+        c.shift
     ));
 }
 
@@ -1012,10 +1129,43 @@ function keyName(e) {
 // every shortcut is off until one of them is released (or the window loses focus); then
 // the app selects the last clicked child.
 let branchBatch = false;
-function branchHeld(e) {
-    const b = window.__recvrveBranch || { shift: true };
-    return (!b.ctrl || e.ctrlKey || e.metaKey) && (!b.alt || e.altKey) && (!b.shift || e.shiftKey);
+function modsHeld(m, e) {
+    return (!m.ctrl || e.ctrlKey || e.metaKey) && (!m.alt || e.altKey) && (!m.shift || e.shiftKey);
 }
+function modsCount(m) {
+    return (m.ctrl ? 1 : 0) + (m.alt ? 1 : 0) + (m.shift ? 1 : 0);
+}
+// What a click with these modifiers does, as `Keybinds::click_kind` decides.
+function clickKind(e) {
+    const b = window.__recvrveBranch || { shift: true };
+    const c = window.__recvrveCopy || { ctrl: true };
+    const branch = modsHeld(b, e), copy = modsHeld(c, e);
+    if (branch && copy) return modsCount(c) > modsCount(b) ? 'copy' : 'branch';
+    return branch ? 'branch' : copy ? 'copy' : 'choose';
+}
+function branchHeld(e) {
+    return clickKind(e) === 'branch';
+}
+// While the copy click modifiers are held, the champion grid shows what copying the
+// selected branch with another value allows, so the app hears when that starts and ends.
+let copyHeld = false;
+function setCopyHeld(on) {
+    if (on === copyHeld) return;
+    copyHeld = on;
+    dioxus.send(on ? 'copy-held' : 'copy-released');
+}
+function copyKeyChange(e, down) {
+    if (!MODIFIERS.includes(e.key)) return;
+    const c = window.__recvrveCopy || { ctrl: true };
+    // On X11 the release of a modifier can still report it as held, so the released key
+    // counts as released.
+    const released = !down && ((c.shift && e.key === 'Shift') || (c.alt && (e.key === 'Alt' || e.key === 'AltGraph'))
+        || (c.ctrl && (e.key === 'Control' || e.key === 'Meta')));
+    setCopyHeld(!released && clickKind(e) === 'copy');
+}
+document.addEventListener('keydown', (e) => copyKeyChange(e, true), true);
+document.addEventListener('keyup', (e) => copyKeyChange(e, false), true);
+window.addEventListener('blur', () => setCopyHeld(false));
 function endBranchBatch() {
     if (!branchBatch) return;
     branchBatch = false;
@@ -1113,6 +1263,8 @@ pub enum Event {
     RecordCancelled,
     /// The branch click modifiers were released after branch clicks.
     BranchRelease,
+    /// The copy click modifiers were pressed (`true`) or released.
+    CopyHeld(bool),
     /// Enter / Shift+Enter while the find bar is open: the next / previous match.
     FindStep(bool),
     /// A key pressed while recording that can't be part of a shortcut.
@@ -1130,6 +1282,9 @@ pub async fn next(listener: &mut Eval) -> Option<Event> {
         let name = listener.recv::<String>().await.ok()?;
         if name == "branch-release" {
             return Some(Event::BranchRelease);
+        }
+        if name == "copy-held" || name == "copy-released" {
+            return Some(Event::CopyHeld(name == "copy-held"));
         }
         if name == "find-next" || name == "find-prev" {
             return Some(Event::FindStep(name == "find-next"));
@@ -1204,7 +1359,12 @@ mod tests {
                 assert!(seen.insert(combo.clone()), "{combo} twice");
             }
         }
-        assert_eq!(Action::all().len(), 63);
+        assert_eq!(Action::all().len(), 64);
+        assert_eq!(
+            binds.action_for(&c("Ctrl+Shift+Backslash")),
+            Some(Action::ToggleSandbox)
+        );
+        assert_eq!(c("Ctrl+Shift+Backslash").display(), "Ctrl + Shift + \\");
         assert_eq!(binds.action_for(&c("Ctrl+L")), Some(Action::Load));
         assert_eq!(binds.action_for(&c("Ctrl+Shift+L")), Some(Action::Follow));
         assert_eq!(binds.action_for(&c("Ctrl+Shift+M")), Some(Action::Merge));
@@ -1382,10 +1542,53 @@ mod tests {
     }
 
     #[test]
+    fn click_kinds() {
+        let mut b = Keybinds::default();
+        // Defaults: Shift adds a branch, Ctrl copies, Ctrl + Shift is the branch click.
+        assert_eq!(b.click_kind(false, false, false), ClickKind::Choose);
+        assert_eq!(b.click_kind(false, false, true), ClickKind::Branch);
+        assert_eq!(b.click_kind(true, false, false), ClickKind::Copy);
+        assert_eq!(b.click_kind(true, false, true), ClickKind::Branch);
+        assert_eq!(b.click_kind(false, true, false), ClickKind::Choose);
+        // The one with more modifiers wins.
+        b.copy_click = ClickMods::parse("Ctrl+Shift").unwrap();
+        assert_eq!(b.click_kind(true, false, true), ClickKind::Copy);
+        assert_eq!(b.click_kind(true, false, false), ClickKind::Choose);
+        assert_eq!(b.click_kind(false, false, true), ClickKind::Branch);
+    }
+
+    #[test]
+    fn copy_click_in_the_file() {
+        let mut binds = Keybinds::default();
+        assert!(binds.to_json().contains("\"copy-click\": \"Ctrl\""));
+        binds.copy_click = ClickMods::parse("Alt").unwrap();
+        assert_eq!(
+            Keybinds::parse(&binds.to_json()),
+            Ok((binds.clone(), vec![]))
+        );
+        // Missing means Ctrl; nonsense is reported and gives Ctrl.
+        assert_eq!(Keybinds::parse("{}").unwrap().0.copy_click, ClickMods::CTRL);
+        let (b, problems) = Keybinds::parse(r#"{"copy-click": "Hyper"}"#).unwrap();
+        assert_eq!(b.copy_click, ClickMods::CTRL);
+        assert_eq!(problems.len(), 1);
+        // Never the branch click: the same is reported and moved; a branch click on Ctrl
+        // moves the default copy click aside quietly.
+        let (b, problems) =
+            Keybinds::parse(r#"{"branch-click": "Alt", "copy-click": "Alt"}"#).unwrap();
+        assert_eq!(b.copy_click, ClickMods::CTRL);
+        assert_eq!(problems.len(), 1);
+        let (b, problems) = Keybinds::parse(r#"{"branch-click": "Ctrl"}"#).unwrap();
+        assert_ne!(b.copy_click, b.branch_click);
+        assert!(problems.is_empty());
+    }
+
+    #[test]
     fn branch_click_in_the_file() {
         let mut binds = Keybinds::default();
         assert!(binds.to_json().contains("\"branch-click\": \"Shift\""));
         binds.branch_click = ClickMods::parse("Ctrl").unwrap();
+        // The copy click can't stay on Ctrl then.
+        binds.copy_click = ClickMods::SHIFT;
         let text = binds.to_json();
         assert_eq!(Keybinds::parse(&text), Ok((binds.clone(), vec![])));
         assert_ne!(binds, Keybinds::default());

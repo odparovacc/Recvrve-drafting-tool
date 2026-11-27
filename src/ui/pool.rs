@@ -33,6 +33,7 @@ pub fn ChampionPool() -> Element {
     use_shortcut_hints(&ctx);
     let set_hint = keys::hint_suffix(keys::Action::SetValue);
     let branch_hint = keys::branch_click_hint();
+    let copy_hint = keys::copy_click_hint();
     let shown = |b: buttons::Button| show(&settings, b);
     let sel_list = sel_groups.read();
     let filter_action_cols = {
@@ -64,6 +65,8 @@ pub fn ChampionPool() -> Element {
         })
         .collect();
     let line = ctx.line.read();
+    let slot_chosen = line.slot.is_some();
+    let sandbox_on = (ctx.sandbox)();
     let editing = line.editing;
     let grid_open = line.grid_open;
     let wildcard = line.wildcard;
@@ -161,12 +164,54 @@ pub fn ChampionPool() -> Element {
                     "▾"
                 }
             }
-            input {
-                class: "search",
-                r#type: "text",
-                placeholder: "Search champions...",
-                value: "{search}",
-                oninput: move |e| search.set(e.value()),
+            div { class: "search-wrap",
+                input {
+                    class: if shown(buttons::Button::SearchAll) { "search with-toggle" } else { "search" },
+                    r#type: "text",
+                    placeholder: if settings.search_ignores_filters && shown(buttons::Button::SearchAll) { "Search all champions..." } else { "Search champions..." },
+                    value: "{search}",
+                    oninput: move |e| search.set(e.value()),
+                }
+                if shown(buttons::Button::SearchAll) {
+                    button {
+                        class: if settings.search_ignores_filters { "search-all active" } else { "search-all" },
+                        title: if settings.search_ignores_filters {
+                            "Search all: on. Typed text finds every champion, even ones the selection group filters hide. Click to search only the filtered champions."
+                        } else {
+                            "Search all: off. Typed text only finds champions the selection group filters show. Click to search every champion."
+                        },
+                        onclick: move |_| {
+                            let on = !ui_settings.peek().search_ignores_filters;
+                            ui_settings.write().search_ignores_filters = on;
+                            act.save_settings.call(());
+                        },
+                        "All"
+                    }
+                }
+                // Over the search box, so holding the modifiers never moves the tiles.
+                if line.slot.is_some() {
+                    div {
+                        class: "copy-banner sandbox",
+                        title: "Each value clicked or dropped here makes a new line: the selected line with this slot changed, empty steps up to it. Existing branches stay as they are. Click the slot again to empty and unchoose it; clicking a node in the graph or Esc leaves sandbox mode.",
+                        "Sandbox · "
+                        b { "{line.set_target}" }
+                        ": each champion clicked or dropped makes a new line"
+                    }
+                } else if sandbox_on {
+                    div {
+                        class: "copy-banner sandbox",
+                        title: "Click a pick or ban slot in a side panel, or drop a champion on one: each value makes a new line. Until then grid clicks add below the selected node as usual, and Delete only empties nodes. Clicking a node in the graph or Esc leaves sandbox mode.",
+                        "Sandbox · click or drop on a slot in a side panel"
+                    }
+                } else if line.copying {
+                    div {
+                        class: "copy-banner",
+                        title: "Copies the selected node and everything below it with the clicked value in its place, or merges into the sibling that already has it. Values that break the line make a conflicting branch.",
+                        "{copy_hint} + click: copy "
+                        b { "{line.set_target}" }
+                        " and its branches with another value"
+                    }
+                }
             }
             if ICON_DIR.get().is_some_and(Option::is_none) {
                 div { class: "empty",
@@ -196,10 +241,11 @@ pub fn ChampionPool() -> Element {
                     disabled: !grid_open,
                     title: if editing { format!("{wildcard_label} (value {wildcard}): empty the selected node") } else { format!("{wildcard_label} (value {wildcard}). {branch_hint}+click adds another empty branch even if one exists.") },
                     onclick: move |e: MouseEvent| {
-                        if keys::is_branch_click(e.modifiers()) {
-                            act.add_branch.call(wildcard)
-                        } else {
-                            act.choose.call(wildcard)
+                        match keys::click_kind(e.modifiers()) {
+                            _ if slot_chosen => act.choose_for_slot.call(wildcard),
+                            keys::ClickKind::Branch => act.add_branch.call(wildcard),
+                            keys::ClickKind::Copy => act.copy_branch.call(wildcard),
+                            keys::ClickKind::Choose => act.choose.call(wildcard),
                         }
                     },
                     div { class: "wildcard-icon", "∅" }
@@ -254,10 +300,11 @@ pub fn ChampionPool() -> Element {
                                 disabled: !selectable,
                                 title: "{title}",
                                 onclick: move |e: MouseEvent| {
-                                    if keys::is_branch_click(e.modifiers()) {
-                                        act.add_branch.call(value)
-                                    } else {
-                                        act.choose.call(value)
+                                    match keys::click_kind(e.modifiers()) {
+                                        _ if slot_chosen => act.choose_for_slot.call(value),
+                                        keys::ClickKind::Branch => act.add_branch.call(value),
+                                        keys::ClickKind::Copy => act.copy_branch.call(value),
+                                        keys::ClickKind::Choose => act.choose.call(value),
                                     }
                                 },
                                 img { src: "{icon_url(champion)}", alt: "{champion.name}", draggable: "false" }
@@ -284,9 +331,11 @@ fn champ_tiles(
     let theme_now = ctx.active_theme.read();
     let t = ctx.tree.read();
     let colors = ctx.group_colors.read();
-    let state = t.next_line_state(line.grid_base);
+    let state = line.grid_state(&t);
     let open = line.grid_open;
     let editing = line.editing;
+    // A chosen slot works like the copy click: only fearless locks are refused.
+    let copying = line.copying;
     let branches = &line.branches;
     let fearless = t.fearless();
     // In set mode, a sibling's value is offered too: choosing it moves there.
@@ -301,7 +350,9 @@ fn champ_tiles(
         .collect();
     // Values the active selection groups let through; `None` shows everything.
     let filter = selection::combined(sel_list, &ctx.filters_on.read(), (ctx.filter_intersect)());
-    let passes = |value: u8| filter.is_none_or(|f| f.contains(value));
+    // "All" in the search box: search text finds champions outside the filters too.
+    let search_all = !query.is_empty() && ctx.ui_settings.read().search_ignores_filters;
+    let passes = |value: u8| search_all || filter.is_none_or(|f| f.contains(value));
     let mut visible: Vec<ChampTile> = CHAMPIONS
         .iter()
         .enumerate()
@@ -327,7 +378,17 @@ fn champ_tiles(
             ChampTile {
                 value,
                 champion: c,
-                selectable: open && (state.check(value).is_ok() || sibling_holds(value)),
+                // Copying: anything but a fearless lock (a taken champion makes a
+                // conflicting branch); a sibling's value merges into that sibling.
+                selectable: open
+                    && if let Some(k) = line.slot {
+                        // Sandbox mode: nothing that breaks the line.
+                        t.sandbox_check(&line.values, k, value).is_ok()
+                    } else if copying {
+                        !state.is_locked(value)
+                    } else {
+                        state.check(value).is_ok() || sibling_holds(value)
+                    },
                 taken,
                 banned: banned_on_line.contains(&value),
                 rings,

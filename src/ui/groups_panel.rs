@@ -28,6 +28,7 @@ pub fn GroupsPanel() -> Element {
     use_shortcut_hints(&ctx);
     let branch_hint = keys::branch_click_hint();
     let line = ctx.line.read();
+    let slot_chosen = line.slot.is_some();
     let following = line.following;
     let branches = &line.branches;
     let group_tiles = group_tiles(&ctx, &line, &settings);
@@ -105,10 +106,11 @@ pub fn GroupsPanel() -> Element {
                                 disabled: !selectable,
                                 title: "{tooltip}\n{branch_hint}+click adds it as a branch; releasing {branch_hint} selects the last one.",
                                 onclick: move |e: MouseEvent| {
-                                    if keys::is_branch_click(e.modifiers()) {
-                                        act.add_branch.call(value)
-                                    } else {
-                                        act.choose.call(value)
+                                    match keys::click_kind(e.modifiers()) {
+                                        _ if slot_chosen => act.choose_for_slot.call(value),
+                                        keys::ClickKind::Branch => act.add_branch.call(value),
+                                        keys::ClickKind::Copy => act.copy_branch.call(value),
+                                        keys::ClickKind::Choose => act.choose.call(value),
                                     }
                                 },
                                 div { class: "group-icon", style: "--group-color: {color};", "{label}" }
@@ -128,7 +130,7 @@ fn group_tiles(ctx: &Ctx, line: &LineInfo, settings: &configio::UiSettings) -> V
     let theme_now = ctx.active_theme.read();
     let t = ctx.tree.read();
     let colors = ctx.group_colors.read();
-    let state = t.next_line_state(line.grid_base);
+    let state = line.grid_state(&t);
     let open = line.grid_open;
     let editing = line.editing;
     let cursor = (ctx.cursor)();
@@ -160,8 +162,16 @@ fn group_tiles(ctx: &Ctx, line: &LineInfo, settings: &configio::UiSettings) -> V
             label: g.label.clone(),
             tooltip: group_tooltip(g),
             selectable: open
-                && (state.check(g.value).is_ok() || sibling_holds(g.value))
-                && (editing || g.roles == 0 || t.child_roles_fit(cursor, g.roles)),
+                && match line.slot {
+                    // Sandbox mode: nothing that breaks the line.
+                    Some(k) => t.sandbox_check(&line.values, k, g.value).is_ok(),
+                    None => line.copying || state.check(g.value).is_ok() || sibling_holds(g.value),
+                }
+                && (editing
+                    || line.copying
+                    || line.slot.is_some()
+                    || g.roles == 0
+                    || t.child_roles_fit(cursor, g.roles)),
             color: group_color(&colors, &theme_now, g.value),
         })
         .collect();

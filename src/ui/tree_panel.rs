@@ -343,8 +343,10 @@ pub fn TreePanel() -> Element {
                         tree,
                         cursor: cursor(),
                         // In follow mode the graph only shows.
+                        // Clicking a node also leaves sandbox mode.
                         on_select: move |id| {
                             if follow.peek().is_none() {
+                                leave_sandbox(ctx);
                                 extra.set(Vec::new());
                                 cursor.set(id);
                             }
@@ -352,6 +354,7 @@ pub fn TreePanel() -> Element {
                         // Right-click deletes only the clicked node's branch.
                         on_delete: move |id| {
                             if follow.peek().is_none() {
+                                leave_sandbox(ctx);
                                 extra.set(Vec::new());
                                 act.delete_node.call(id);
                             }
@@ -405,5 +408,20 @@ pub fn TreePanel() -> Element {
                 }
             }
         }
+    }
+}
+
+/// Clicking a node in the graph leaves sandbox mode (see `App`).
+fn leave_sandbox(ctx: Ctx) {
+    let Ctx {
+        mut sandbox,
+        mut chosen_slot,
+        ..
+    } = ctx;
+    if *sandbox.peek() {
+        sandbox.set(false);
+    }
+    if chosen_slot.peek().is_some() {
+        chosen_slot.set(None);
     }
 }

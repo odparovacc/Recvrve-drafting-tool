@@ -57,6 +57,7 @@ pub enum Button {
     SelectionEdit,
     ClearFilters,
     SelectionPresets,
+    SearchAll,
     GroupsEdit,
     GroupsDetails,
     GroupsPresets,
@@ -74,7 +75,7 @@ pub enum Button {
 
 impl Button {
     /// Every button, in panel order (the order the settings list them).
-    pub const ALL: [Button; 29] = {
+    pub const ALL: [Button; 30] = {
         use Button::*;
         [
             Save,
@@ -93,6 +94,7 @@ impl Button {
             SelectionEdit,
             ClearFilters,
             SelectionPresets,
+            SearchAll,
             GroupsEdit,
             GroupsDetails,
             GroupsPresets,
@@ -129,6 +131,7 @@ impl Button {
             SelectionEdit => "selection-edit",
             ClearFilters => "clear-filters",
             SelectionPresets => "selection-presets",
+            SearchAll => "search-all",
             GroupsEdit => "groups-edit",
             GroupsDetails => "groups-details",
             GroupsPresets => "groups-presets",
@@ -165,6 +168,7 @@ impl Button {
             SelectionEdit => "Edit",
             ClearFilters => "Clear",
             SelectionPresets => "Hide presets",
+            SearchAll => "Search all (search ignores the filters)",
             GroupsEdit => "Edit",
             GroupsDetails => "Details",
             GroupsPresets => "Hide presets",
@@ -188,7 +192,7 @@ impl Button {
                 Section::TopBar
             }
             SelectionFilters | RGroupFilter | SetMode | AutoTag | SelectionEdit | ClearFilters
-            | SelectionPresets => Section::Champions,
+            | SelectionPresets | SearchAll => Section::Champions,
             GroupsEdit | GroupsDetails | GroupsPresets => Section::Groups,
             Zoom | Delete | Reset | HideBranches | ShowAll | MarkedOnly | HideUnreachable
             | EditUnreachable | RemoveUnreachable | RemoveConflicting => Section::Tree,
@@ -207,6 +211,7 @@ impl Button {
                 | SelectionFilters
                 | SelectionEdit
                 | ClearFilters
+                | SearchAll
                 | GroupsEdit
         )
     }

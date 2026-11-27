@@ -848,7 +848,11 @@ fn random_edits_never_break_the_tree() {
             let result: Result<(), TreeError> = match rng.below(12) {
                 0..=3 => t.add_child(n, v).map(|_| ()),
                 4..=5 => t.set_value(n, v),
-                6 => t.duplicate_branch(n).map(|_| ()),
+                6 if rng.below(2) == 0 => t.duplicate_branch(n).map(|_| ()),
+                6 => match rng.below(2) {
+                    0 => t.copy_branch_with(n, v).map(|_| ()),
+                    _ => t.sandbox_place(n, rng.below(20), v).map(|_| ()),
+                },
                 7 => t.duplicate_line(n, rng.below(2) == 0).map(|_| ()),
                 8 => t.set_roles(n, 1 << rng.below(5)),
                 9 if t.len() > 40 => t.remove_subtree(n).map(|_| ()),
@@ -974,4 +978,253 @@ fn line_unreachable_matches_the_marks() {
             t.unreachable_tops()
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Copying a branch with another value (Ctrl + click)
+
+#[test]
+fn copy_branch_with_copies_below_under_the_new_value() {
+    let mut t = DraftTree::new();
+    let r = t.root();
+    let first = t.add_child(r, ALISTAR).unwrap();
+    let a = t.add_child(r, ANNIE).unwrap();
+    let last = t.add_child(r, 22).unwrap();
+    line(&mut t, a, &[ASHE, JAX]);
+    t.add_child(a, 21).unwrap();
+    let copy = t.copy_branch_with(a, FIDDLE).unwrap();
+    // Right after the original, among the root's children.
+    assert_eq!(t.get(r).unwrap().children(), &[first, a, copy, last]);
+    let mut expected = shape(&t, a);
+    expected[0].1 = FIDDLE;
+    assert_eq!(shape(&t, copy), expected);
+    assert_eq!(t.get(a).unwrap().value(), ANNIE, "original untouched");
+    assert!(t.conflicts().is_empty());
+    // The node's own value changes nothing.
+    let before = t.len();
+    assert_eq!(t.copy_branch_with(a, ANNIE), Ok(a));
+    assert_eq!(t.len(), before);
+    assert_eq!(t.copy_branch_with(r, FIDDLE), Err(TreeError::RootIsFixed));
+    check_invariants(&t);
+}
+
+#[test]
+fn copy_branch_with_marks_what_breaks() {
+    let mut t = DraftTree::new();
+    let r = t.root();
+    // Alistar -> Annie -> Ashe -> Fiddlesticks
+    let l = line(&mut t, r, &[ALISTAR, ANNIE, ASHE, FIDDLE]);
+    // Fiddlesticks instead of Annie: the copied Fiddlesticks further down repeats it.
+    let copy = t.copy_branch_with(l[1], FIDDLE).unwrap();
+    let below = t.path(
+        t.get(t.get(copy).unwrap().children()[0])
+            .unwrap()
+            .children()[0],
+    );
+    let repeat = *below.last().unwrap();
+    assert_eq!(t.get(repeat).unwrap().value(), FIDDLE);
+    assert_eq!(root_cause(&t, repeat), Some(Cause::Repeats(copy)));
+    // Alistar instead of Annie: the copy itself repeats the line above, and everything
+    // below it inherits the mark.
+    let bad = t.copy_branch_with(l[1], ALISTAR).unwrap();
+    assert_eq!(root_cause(&t, bad), Some(Cause::Repeats(l[0])));
+    let child = t.get(bad).unwrap().children()[0];
+    assert!(matches!(t.conflicts().get(child), Some(Conflict::Below)));
+    // Nothing can be copied next to a node whose parent is in a conflicting branch.
+    assert_eq!(
+        t.copy_branch_with(child, JAX),
+        Err(TreeError::BelowConflict)
+    );
+    // The originals stay as they were.
+    assert!(t.conflicts().get(l[3]).is_none());
+    check_invariants(&t);
+}
+
+#[test]
+fn copy_branch_with_refuses_fearless_locks_and_marks_unreachable_lines() {
+    let mut t = DraftTree::new();
+    let r = t.root();
+    let l = line(&mut t, r, &[ANNIE, ASHE, JAX]);
+    t.set_fearless(fearless_with(&[FIDDLE, JAX]));
+    assert_eq!(
+        t.copy_branch_with(l[0], FIDDLE),
+        Err(TreeError::FearlessLocked)
+    );
+    // The copied Jax below is fearless-banned: its line is unreachable, as in the original.
+    let copy = t.copy_branch_with(l[0], ALISTAR).unwrap();
+    let jax = *t
+        .path(
+            t.get(t.get(copy).unwrap().children()[0])
+                .unwrap()
+                .children()[0],
+        )
+        .last()
+        .unwrap();
+    assert_eq!(t.get(jax).unwrap().value(), JAX);
+    let marks = t.marks();
+    assert!(marks.unreachable.contains_key(jax));
+    assert!(marks.unreachable.contains_key(l[2]));
+    check_invariants(&t);
+}
+
+#[test]
+fn copy_branch_with_merges_into_an_existing_sibling() {
+    let mut t = DraftTree::new();
+    let r = t.root();
+    let a = t.add_child(r, ANNIE).unwrap();
+    let b = t.add_child(r, FIDDLE).unwrap();
+    // Annie -> Ashe -> Jax, Annie -> No ban -> Alistar, Annie -> No ban -> 21
+    // Fiddlesticks -> Ashe -> 21, Fiddlesticks -> No ban -> 22
+    line(&mut t, a, &[ASHE, JAX]);
+    let e1 = t.add_child(a, NO_BAN).unwrap();
+    t.add_child(e1, ALISTAR).unwrap();
+    let e2 = t.add_child(a, NO_BAN).unwrap();
+    t.add_child(e2, 21).unwrap();
+    let ashe_b = line(&mut t, b, &[ASHE, 21])[0];
+    let eb = t.add_child(b, NO_BAN).unwrap();
+    t.add_child(eb, 22).unwrap();
+
+    let children_before = t.get(r).unwrap().children().to_vec();
+    assert_eq!(t.copy_branch_with(a, FIDDLE), Ok(b));
+    assert_eq!(
+        t.get(r).unwrap().children(),
+        children_before,
+        "no new sibling"
+    );
+    let values = |id: NodeId| -> Vec<u8> {
+        t.get(id)
+            .unwrap()
+            .children()
+            .iter()
+            .map(|&c| t.get(c).unwrap().value())
+            .collect()
+    };
+    // Ashe is followed: Jax joins 21 below it.
+    assert_eq!(values(ashe_b), vec![21, JAX]);
+    // The first empty pairs with the existing empty; the second is copied.
+    assert_eq!(values(b), vec![ASHE, NO_BAN, NO_BAN]);
+    assert_eq!(values(eb), vec![22, ALISTAR]);
+    let e_new = t.get(b).unwrap().children()[2];
+    assert_eq!(values(e_new), vec![21]);
+    // The original keeps everything.
+    assert_eq!(values(a), vec![ASHE, NO_BAN, NO_BAN]);
+    check_invariants(&t);
+}
+
+#[test]
+fn copy_branch_with_empty_always_copies_and_keeps_fitting_tags() {
+    let mut t = DraftTree::new();
+    let p = picks(&mut t, &[ANNIE, ASHE]);
+    t.set_roles(p[0], 0b00100).unwrap();
+    let e1 = t.copy_branch_with(p[0], EMPTY).unwrap();
+    let e2 = t.copy_branch_with(p[0], NO_BAN).unwrap();
+    assert_ne!(e1, e2);
+    assert_eq!(
+        t.get(e2).unwrap().value(),
+        EMPTY,
+        "the empty value for a pick"
+    );
+    assert_eq!(shape(&t, e1), vec![(0, EMPTY, 0b00100), (1, ASHE, 0)]);
+    let f = t.copy_branch_with(p[0], FIDDLE).unwrap();
+    assert_eq!(t.get(f).unwrap().roles(), 0b00100);
+    check_invariants(&t);
+}
+
+// ---------------------------------------------------------------------------------------
+// Sandbox mode: a value at any step of the selected line, always as a new line
+
+fn values_of(t: &DraftTree, id: NodeId) -> Vec<u8> {
+    t.path(id)
+        .iter()
+        .skip(1)
+        .map(|&n| t.get(n).unwrap().value())
+        .collect()
+}
+
+#[test]
+fn sandbox_place_branches_at_the_step_and_copies_the_rest() {
+    let mut t = DraftTree::new();
+    let r = t.root();
+    // Alistar -> Annie -> Ashe -> Jax, with a side branch Annie -> 21.
+    let l = line(&mut t, r, &[ALISTAR, ANNIE, ASHE, JAX]);
+    let side = t.add_child(l[1], 21).unwrap();
+    let end = t.sandbox_place(l[3], 1, FIDDLE).unwrap();
+    assert_eq!(values_of(&t, end), vec![ALISTAR, FIDDLE, ASHE, JAX]);
+    // It shares Alistar and branches right after the original Annie, which keeps
+    // everything; the side branch isn't copied.
+    let top = t.path(end)[2];
+    assert_eq!(t.get(l[0]).unwrap().children(), &[l[1], top]);
+    assert_eq!(t.get(top).unwrap().children().len(), 1);
+    assert_eq!(t.get(l[1]).unwrap().children(), &[l[2], side]);
+    // The same line again: nothing empty to branch at, so it is followed.
+    let len = t.len();
+    assert_eq!(t.sandbox_place(l[3], 1, FIDDLE), Ok(end));
+    assert_eq!(t.len(), len);
+    // The same value changes nothing.
+    assert_eq!(t.sandbox_place(l[3], 1, ANNIE), Ok(l[3]));
+    check_invariants(&t);
+}
+
+#[test]
+fn sandbox_place_never_reuses_or_fills_empty_nodes() {
+    let mut t = DraftTree::new();
+    let r = t.root();
+    // Alistar -> No ban -> Ashe
+    let l = line(&mut t, r, &[ALISTAR, NO_BAN, ASHE]);
+    // Jax at step 2 instead of Ashe: branches below the shared No ban.
+    let a = t.sandbox_place(l[2], 2, JAX).unwrap();
+    assert_eq!(t.get(a).unwrap().parent(), Some(l[1]));
+    // A value in the empty step: the No ban stays, a new node goes next to it.
+    let b = t.sandbox_place(l[2], 1, FIDDLE).unwrap();
+    assert_eq!(values_of(&t, b), vec![ALISTAR, FIDDLE, ASHE]);
+    assert_eq!(t.get(l[1]).unwrap().value(), NO_BAN);
+    // Empty in the step: always a new empty node, even though one exists.
+    let c = t.sandbox_place(l[2], 1, NO_BAN).unwrap();
+    assert_ne!(t.path(c)[2], l[1]);
+    assert_eq!(values_of(&t, c), vec![ALISTAR, NO_BAN, ASHE]);
+    // A later step: new empty nodes up to it (Blue Pick 1 is step 6), branching at the
+    // selected node even where empty children exist.
+    let d = t.sandbox_place(l[2], 6, ANNIE).unwrap();
+    assert_eq!(
+        values_of(&t, d),
+        vec![ALISTAR, NO_BAN, ASHE, NO_BAN, NO_BAN, NO_BAN, ANNIE]
+    );
+    let e = t.sandbox_place(l[2], 6, JAX).unwrap();
+    assert_ne!(t.path(e)[4], t.path(d)[4], "a second, new empty branch");
+    assert_eq!(t.get(l[2]).unwrap().children().len(), 2);
+    check_invariants(&t);
+}
+
+#[test]
+fn sandbox_place_refuses_what_breaks_the_line() {
+    let mut t = DraftTree::with_groups(catalog(&[(190, &[ASHE, FIDDLE], 0)]));
+    let r = t.root();
+    let l = line(&mut t, r, &[ALISTAR, ANNIE, ASHE]);
+    let len = t.len();
+    // A champion already on the line, above or below the step.
+    assert_eq!(
+        t.sandbox_place(l[2], 0, ANNIE),
+        Err(TreeError::ValueUsedOnPath)
+    );
+    assert_eq!(
+        t.sandbox_place(l[2], 1, ALISTAR),
+        Err(TreeError::ValueUsedOnPath)
+    );
+    assert_eq!(
+        t.sandbox_place(l[2], 5, ASHE),
+        Err(TreeError::ValueUsedOnPath)
+    );
+    // Fearless locks.
+    t.set_fearless(fearless_with(&[JAX]));
+    assert_eq!(
+        t.sandbox_place(l[2], 4, JAX),
+        Err(TreeError::FearlessLocked)
+    );
+    assert_eq!(t.len(), len);
+    // A group is fine while it has champions left.
+    let g = t.sandbox_place(l[2], 3, 190).unwrap();
+    assert_eq!(values_of(&t, g), vec![ALISTAR, ANNIE, ASHE, 190]);
+    assert!(t.conflicts().is_empty());
+    assert_eq!(t.sandbox_place(l[2], 20, 21), Err(TreeError::DraftComplete));
+    check_invariants(&t);
 }

@@ -3,7 +3,7 @@
 # Recvrve
 Draft preparation tool with features that shouldve existed 5 years ago.
 
-Current version: **0.3.1 Beta**. Copyright (C) 2026 [odparovacc](https://github.com/odparovacc). Licensed under the GNU General Public License, version 2 or (at your option) any later version (see `LICENSE`). The fonts and libraries it includes keep their own licenses, collected in `THIRD-PARTY-NOTICES.txt` (installed next to the app; regenerate it with `python tools/third_party_notices.py` after changing dependencies — the Windows installer workflow does so on every build).
+Current version: **0.2.1 Beta**. Copyright (C) 2026 [odparovacc](https://github.com/odparovacc). Licensed under the GNU General Public License, version 2 or (at your option) any later version (see `LICENSE`). The fonts and libraries it includes keep their own licenses, collected in `THIRD-PARTY-NOTICES.txt` (installed next to the app; regenerate it with `python tools/third_party_notices.py` after changing dependencies — the Windows installer workflow does so on every build).
 
 ## Running
 
@@ -34,7 +34,7 @@ The setup lands in `target\installer\`. The **Windows installer** GitHub Actions
 does the same on a Windows runner: run it from the Actions tab, or push a tag like `v0.2.1`
 to attach the setup to a (pre-)release.
 
-The wizard: a welcome page titled "Recvrve 0.3.1 Beta", the license (GNU GPL v2 or later, with the font and
+The wizard: a welcome page titled "Recvrve 0.2.1 Beta", the license (GNU GPL v2 or later, with the font and
 Riot Games notices), the install folder (`Program Files\Recvrve`), the Start menu folder,
 a desktop shortcut and the `.dts` / `.dtt` file associations (both optional), then install
 and finish with "Launch Recvrve". Music plays while the wizard is open, quietly, with a
@@ -90,6 +90,65 @@ The modifier can be changed under **Help → Customize** (Shift, Ctrl, Alt, Ctrl
 Alt + Shift or Ctrl + Alt); it is stored as `"branch-click"` in `config/keybinds.json`.
 Extra modifiers held with it are fine. Some Linux desktops use Alt + drag to move
 windows, so Alt may not reach the app.
+
+### Sandbox mode
+
+**Ctrl + Shift + \\** turns sandbox mode on (and off again); clicking a pick or ban slot in
+either team panel, or dropping a champion or group tile on one, turns it on too. The team
+panels get a dashed outline and a note over the search box says so. In sandbox mode:
+
+- **Click a slot** to choose it: it gets the pulsing highlight and the grid shows that
+  step. Every grid click (with or without Shift or Ctrl), or tile dropped on a slot, then
+  makes a **new line**: the selected line with that value in the slot. Steps the line
+  doesn't reach yet are filled with No ban / Empty up to the slot, so the new line ends at
+  the selected node's step or the slot, whichever is later. The new line is selected and
+  the slot stays chosen, so more clicks make more alternatives.
+- The new line shares the selected line above the slot and branches right there, as late
+  as possible; the existing branch stays exactly as it was. Below the slot it follows nodes
+  that already hold a champion or group (siblings can't repeat one), but never an empty
+  node: existing No ban / Empty nodes are neither filled nor reused, so a new line always
+  gets new nodes from its first empty step on. If the very same line already exists with
+  nothing empty to branch at, it is selected instead.
+- Nothing that breaks the line can be placed: a champion already on the line (above or
+  below the slot) and fearless-locked champions are disabled, and groups follow the usual
+  rules.
+- **Click the chosen slot again** to unchoose it; a filled slot is also emptied in place
+  (No ban / Empty), keeping everything below.
+- With no slot chosen, grid clicks work as usual: they add below the selected node.
+- **Delete** sets the selected nodes to No ban / Empty instead of removing their subtrees.
+- Each placement or emptying is one undo step.
+
+Clicking a node in the graph, Esc, Ctrl + Shift + \\ again, switching tabs or follow mode
+leave sandbox mode; the lines made in it stay. Keyboard navigation (Shift + Z, Ctrl + B,
+...) keeps it. Middle-click on a pick still edits its role tags. With several nodes
+selected, only the main one counts.
+
+### Copying a branch with another champion
+
+Hold **Ctrl** and click a champion, group or Empty: the selected node and everything below
+it are copied as a new sibling, at the same draft step, with the clicked value in place of
+the selected node's. The rest of the copy is identical, role tags included (the new node
+keeps the selected node's tags where they fit its value). The new node is selected, so
+several Ctrl + clicks in a row each add another copy. It's one undo step.
+
+- If a sibling already holds that value, the copy is merged into it: its branches stay,
+  and the copied branches it doesn't have yet are added below it. That sibling is
+  selected. Empty always makes a new copy.
+- While Ctrl is held, the champion grid shows the selected node's own step: what is taken
+  or banned there. Those can still be clicked; like editing a value, a value that breaks
+  the line makes the new node (or the copied nodes it breaks below it) a **conflicting
+  branch**, kept and marked. Champions fearless locks at that step can't be clicked.
+  Copied lines that reach a fearless ban are marked unreachable, as everywhere else.
+- With several nodes selected, each of them is copied, and the copies become the
+  selection.
+- At the start node, Ctrl + click is an ordinary click. Nothing happens in follow mode, or
+  when the branch above the selected node conflicts.
+
+Ctrl + D (an empty copy, see [Duplicating branches](#duplicating-branches)) still works as
+before. The modifier can be changed under **Help → Customize** like the branch click,
+but never to the same keys; it is stored as `"copy-click"` in `config/keybinds.json`.
+When both are held (Ctrl + Shift by default), the one with more modifiers wins, the
+branch click on a tie.
 
 ### Editing a node's value
 
@@ -435,6 +494,9 @@ loading a bad tree.
 | Shift + Z / Shift + X | Go to the parent / go down (the only child, or the last one visited) |
 | Ctrl + B / Shift + B | Next / previous node at the same depth, anywhere in the tree |
 | Shift + Click Empty | Add another empty branch, even if one exists |
+| Ctrl + Click a champion or group | Copy the selected node and everything below it with that value in its place |
+| Click a pick or ban slot / drop a tile on it | Sandbox mode with that slot chosen: each value put there makes a new line (again: empty it and unchoose it) |
+| Ctrl + Shift + \\ | Sandbox mode on or off |
 | Ctrl + W | Set the selected node's value: the next grid click replaces it |
 | Ctrl + Shift + W | Empty the selected node (No ban at bans, Empty at picks) |
 | Ctrl + D | Duplicate the selected node's branch (the copy starts empty) |
@@ -571,6 +633,12 @@ position in the file, so names may repeat. With several filters on, the **Union*
 Ctrl + Q decides how they combine (union after every start).
 The search box narrows the result further. The default file has rough Top / Jungle / Mid /
 ADC / Support lists meant to be reviewed and edited.
+
+The **All** toggle at the right end of the search box makes the search ignore the filters:
+with it on, typed text finds every champion whose name matches, even ones the active
+filters hide (with Top and Jungle on, "yuumi" still shows Yuumi). With the search box
+empty the filters apply as usual. The setting is remembered between runs, and the toggle
+can be hidden under Help → Button settings.
 
 ## Editing groups in the app
 

@@ -183,6 +183,29 @@ html, body {
 .slot-label { color: var(--muted); font-size: 12px; padding-left: 4px; }
 .slot.ban .slot-label { padding-left: 0; font-size: 11px; }
 .slot-name { font-weight: 600; font-size: 15px; }
+/* Slots in the side panels can be clicked to choose where the next grid click goes. */
+/* Sandbox mode: the side panels and its note get a dashed outline. */
+.app.sandbox .team { outline: 2px dashed var(--muted); outline-offset: -2px; }
+.copy-banner.sandbox { border-style: dashed; }
+.slot.drop-ok { border-color: var(--text); }
+.slot.choosable { cursor: pointer; }
+.slot.choosable:not(.active):hover { border-color: var(--border); }
+/* Ctrl held over the champion grid (the copy click): a note laid over the search box. */
+.search-wrap { position: relative; display: flex; flex-direction: column; flex: none; }
+.copy-banner {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--accent, var(--blue));
+    background: var(--panel-2);
+    font-size: 13px;
+    white-space: pre;
+    overflow: hidden;
+    z-index: 2;
+}
 /* Counter picks beside a pick: columns of three small tiles, each with the pick's win rate
    against that counter. Only the lane column for now (see `CounterTiles`). */
 .counters { display: flex; gap: 8px; height: 100%; min-width: 0; }
@@ -229,6 +252,25 @@ html, body {
     outline: none;
 }
 .search:focus { border-color: var(--muted); }
+/* "All" at the right end of the search box: the search ignores the selection filters. */
+.search.with-toggle { padding-right: 52px; }
+.search-all {
+    position: absolute;
+    right: 6px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 1;
+    font: inherit;
+    font-size: 12px;
+    padding: 3px 9px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--muted);
+    cursor: pointer;
+}
+.search-all:hover { color: var(--text); }
+.search-all.active { color: var(--text); border-color: var(--accent, var(--blue)); background: var(--blue-soft); }
 
 .empty { color: var(--muted); padding: 20px; text-align: center; }
 

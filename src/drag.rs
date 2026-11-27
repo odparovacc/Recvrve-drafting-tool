@@ -8,7 +8,9 @@
 //! - From a graph node: dropping it on another node copies its branch there, or moves it
 //!   with Shift held at the drop ([`Gesture::DropNodes`]).
 //! - From a champion, group or Empty tile: dropping it on a node gives that node the value
-//!   ([`Gesture::DropValue`]). Not with Shift held: that is a Shift+click batch.
+//!   ([`Gesture::DropValue`]); dropping it on a pick or ban slot in a team panel puts it
+//!   there in sandbox mode ([`Gesture::DropSlot`]). Not with Shift held: that is a
+//!   Shift+click batch.
 //!
 //! - From a tab: dropping it on another tab moves it there ([`Gesture::MoveTab`]).
 //!
@@ -39,6 +41,8 @@ pub enum Gesture {
     },
     /// A tile's value dropped on `target`.
     DropValue { value: u8, target: NodeId },
+    /// A tile's value dropped on the team panel slot of draft step `step`.
+    DropSlot { value: u8, step: usize },
     /// The tab `from` dropped on the tab `to`: it goes before it, or after it.
     MoveTab { from: u64, to: u64, after: bool },
 }
@@ -90,6 +94,13 @@ pub fn parse(message: &str) -> Option<Gesture> {
             let after = parts.next()? == "1";
             Some(Gesture::MoveTab { from, to, after })
         }
+        "slot" => {
+            let (value, step) = rest.split_once(':')?;
+            Some(Gesture::DropSlot {
+                value: value.parse().ok()?,
+                step: step.parse().ok()?,
+            })
+        }
         "value" => {
             let (value, target) = rest.split_once(':')?;
             Some(Gesture::DropValue {
@@ -115,6 +126,10 @@ const tabAt = (x, y) => {
 const tabAfter = (el, x) => {
     const r = el.getBoundingClientRect();
     return x > r.left + r.width / 2;
+};
+const slotAt = (x, y) => {
+    const el = document.elementFromPoint(x, y);
+    return el && el.closest ? el.closest('[data-slot-step]') : null;
 };
 const nodeAt = (x, y) => {
     const el = document.elementFromPoint(x, y);
@@ -230,8 +245,14 @@ const update = (e) => {
         const ok = target && target !== drag.el && +target.dataset.depth === drag.depth - 1;
         setHover(target, !!ok);
     } else {
-        label.textContent = 'Set value';
-        setHover(target, !!target && +target.dataset.depth > 0);
+        const slot = slotAt(lastX, lastY);
+        if (slot) {
+            label.textContent = 'Sandbox: new line';
+            setHover(slot, true);
+        } else {
+            label.textContent = 'Set value';
+            setHover(target, !!target && +target.dataset.depth > 0);
+        }
     }
 };
 // Scrolls the graph while the pointer is near its edges.
@@ -283,6 +304,8 @@ document.addEventListener('mouseup', (e) => {
         const target = nodeAt(e.clientX, e.clientY);
         if (target && drag.kind === 'node' && target !== drag.el) {
             dioxus.send('nodes:' + drag.id + ':' + target.dataset.node + ':' + (e.shiftKey ? '1' : '0'));
+        } else if (drag.kind === 'value' && slotAt(e.clientX, e.clientY)) {
+            dioxus.send('slot:' + drag.value + ':' + slotAt(e.clientX, e.clientY).dataset.slotStep);
         } else if (target && drag.kind === 'value') {
             dioxus.send('value:' + drag.value + ':' + target.dataset.node);
         }
