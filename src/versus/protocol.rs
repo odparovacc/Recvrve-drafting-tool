@@ -176,7 +176,11 @@ pub enum ClientMsg {
         step: u8,
         champion: Option<String>,
     },
-    Takeback,
+    /// Asks to take the draft back to step `to`: that many actions stay (the last action
+    /// alone is `actions.len() - 1`).
+    Takeback {
+        to: u8,
+    },
     Answer {
         accept: bool,
     },
@@ -299,6 +303,10 @@ pub struct State {
     pub actions: Vec<Option<String>>,
     pub remaining_ms: Option<u64>,
     pub takeback: Option<Seat>,
+    /// The step the waiting takeback goes back to (servers before this was added: the
+    /// last action).
+    #[serde(default)]
+    pub takeback_to: Option<u8>,
     pub role_status: PerSeat<bool>,
     pub history: Vec<GameRecord>,
     pub spectators: u32,
@@ -401,6 +409,15 @@ impl ServerMsg {
 }
 
 impl State {
+    /// The step a waiting takeback goes back to (that many actions stay).
+    pub fn takeback_target(&self) -> Option<usize> {
+        self.takeback?;
+        match self.takeback_to {
+            Some(to) => Some(usize::from(to)),
+            None => self.actions.len().checked_sub(1),
+        }
+    }
+
     /// Checks the state is consistent and cleans the names (see [`ServerMsg::parse`]).
     fn check(&mut self) -> Result<(), String> {
         if !(1..=5).contains(&self.games) || !(1..=self.games).contains(&self.game) {
@@ -425,6 +442,12 @@ impl State {
                 check_roles(&r.host)?;
                 check_roles(&r.guest)?;
             }
+        }
+        if self
+            .takeback_to
+            .is_some_and(|to| usize::from(to) >= self.actions.len())
+        {
+            return Err("takeback past the draft".into());
         }
         // At most ten minutes: the longest timer is five.
         self.remaining_ms = self.remaining_ms.map(|ms| ms.min(600_000));
@@ -524,6 +547,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&hello).unwrap(),
             r#"{"t":"hello","v":1,"auth":{"join":"abc"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&ClientMsg::Takeback { to: 3 }).unwrap(),
+            r#"{"t":"takeback","to":3}"#
         );
         assert_eq!(
             serde_json::to_string(&ClientMsg::Swap).unwrap(),

@@ -14,6 +14,21 @@ fn step_label(step: usize) -> String {
     })
 }
 
+/// The champion of action `i` of the current game, or "no ban".
+fn action_name(actions: &[Option<String>], i: usize) -> &'static str {
+    actions
+        .get(i)
+        .and_then(|a| a.as_deref())
+        .and_then(crate::versus::value_of_key)
+        .and_then(champions::by_value)
+        .map_or("no ban", |c| c.name)
+}
+
+/// Action `i` of the current game: "Ahri at Blue pick 1" ("no ban at ...").
+fn action_text(actions: &[Option<String>], i: usize) -> String {
+    format!("{} at {}", action_name(actions, i), step_label(i))
+}
+
 fn clock(d: std::time::Duration) -> String {
     let s = d.as_secs_f64().ceil() as u64;
     format!("{}:{:02}", s / 60, s % 60)
@@ -83,6 +98,8 @@ pub fn VersusBar() -> Element {
         act,
         ..
     } = ctx;
+    // The takeback list is open.
+    let mut takeback_menu = use_signal(|| false);
     // Counts the timer down.
     let mut tick = use_signal(|| 0u32);
     use_future(move || async move {
@@ -134,6 +151,45 @@ pub fn VersusBar() -> Element {
                 && st.takeback.is_none()
         });
     let waiting_takeback = me.is_some() && state.is_some_and(|st| st.takeback == me);
+    // The steps a takeback can go back to, latest first: (step, menu text, tooltip).
+    let takeback_steps: Vec<(usize, String, String)> = match state {
+        Some(st) if can_takeback => {
+            let n = st.actions.len();
+            (0..n)
+                .rev()
+                .map(|i| {
+                    let what = action_name(&st.actions, i);
+                    let label = if i + 1 == n {
+                        format!("Takeback: {} · {what}", step_label(i))
+                    } else {
+                        format!("Back to {} · {what}", step_label(i))
+                    };
+                    let undone = n - i;
+                    let tip = if undone == 1 {
+                        "Undoes the last action".to_string()
+                    } else {
+                        format!(
+                            "Undoes the last {undone} actions; the draft goes on from {}",
+                            step_label(i)
+                        )
+                    };
+                    (i, label, tip)
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    let last_step = takeback_steps.first().map(|t| t.0);
+    let waiting_text = state
+        .and_then(|st| st.takeback_target().map(|to| (st, to)))
+        .filter(|_| waiting_takeback)
+        .map(|(st, to)| {
+            if to + 1 == st.actions.len() {
+                "Takeback asked…".to_string()
+            } else {
+                format!("Asked to go back to {}…", step_label(to))
+            }
+        });
     let game = s
         .state
         .as_ref()
@@ -197,16 +253,48 @@ pub fn VersusBar() -> Element {
                         if ready_now { "Ready ✓" } else { "Ready" }
                     }
                 }
-                if can_takeback {
-                    button {
-                        class: "btn small",
-                        title: "Ask the other player to undo the last pick or ban",
-                        onclick: move |_| act.versus_send.call(ClientMsg::Takeback),
-                        "Takeback"
+                if let Some(last) = last_step {
+                    div { class: "menu-wrap vs-takeback",
+                        button {
+                            class: "btn small vs-takeback-main",
+                            title: "Ask the other player to undo the last pick or ban",
+                            onclick: move |_| {
+                                takeback_menu.set(false);
+                                act.versus_send.call(ClientMsg::Takeback { to: last as u8 });
+                            },
+                            "Takeback"
+                        }
+                        button {
+                            class: if takeback_menu() { "btn small vs-takeback-more active" } else { "btn small vs-takeback-more" },
+                            title: "Go back further: pick the step to take the draft back to",
+                            "aria-label": "Take back to an earlier step",
+                            onclick: move |_| takeback_menu.toggle(),
+                            "▾"
+                        }
+                        if takeback_menu() {
+                            div {
+                                class: "menu-backdrop",
+                                onclick: move |_| takeback_menu.set(false),
+                            }
+                            div { class: "menu vs-takeback-menu",
+                                for (i, (step, label, tip)) in takeback_steps.into_iter().enumerate() {
+                                    button {
+                                        key: "{step}",
+                                        class: if i == 0 { "menu-item default" } else { "menu-item" },
+                                        title: "{tip}",
+                                        onclick: move |_| {
+                                            takeback_menu.set(false);
+                                            act.versus_send.call(ClientMsg::Takeback { to: step as u8 });
+                                        },
+                                        "{label}"
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                if waiting_takeback {
-                    span { class: "vs-game", "Takeback asked…" }
+                if let Some(t) = waiting_text {
+                    span { class: "vs-game", "{t}" }
                 }
                 button {
                     class: "btn small",
@@ -562,7 +650,7 @@ fn RoomView(session: Session) -> Element {
     }
 }
 
-/// The other player asks to take back the last action.
+/// The other player asks to take back the last action, or to go back to an earlier step.
 #[component]
 fn TakebackPrompt() -> Element {
     let ctx = use_context::<Ctx>();
@@ -575,22 +663,31 @@ fn TakebackPrompt() -> Element {
         return rsx! {};
     };
     let who = s.seat().map(|me| s.name_of(me.other())).unwrap_or_default();
-    let last = st.actions.len().checked_sub(1).map(|i| {
-        let what = st.actions[i]
-            .as_deref()
-            .and_then(crate::versus::value_of_key)
-            .and_then(champions::by_value)
-            .map_or("no ban", |c| c.name);
-        format!("{what} at {}", step_label(i))
-    });
+    let n = st.actions.len();
+    let to = st.takeback_target().unwrap_or(n.saturating_sub(1));
+    let ask = if to + 1 >= n {
+        let last = n
+            .checked_sub(1)
+            .map(|i| format!(" ({})", action_text(&st.actions, i)));
+        format!(
+            "{who} asks to take back the last action{}.",
+            last.unwrap_or_default()
+        )
+    } else {
+        format!(
+            "{who} asks to go back to {}, taking back the last {} actions (from {}).",
+            step_label(to),
+            n - to,
+            action_text(&st.actions, to)
+        )
+    };
     rsx! {
         div { class: "modal-backdrop",
             div { class: "modal",
                 h2 { class: "help-title", "Takeback" }
-                p { class: "modal-text",
-                    "{who} asks to take back the last action"
-                    if let Some(l) = last { " ({l})" }
-                    "."
+                p { class: "modal-text", "{ask}" }
+                p { class: "modal-text muted",
+                    "The tree keeps every node; both drafts go on from there, branching only where a later pick differs."
                 }
                 div { class: "modal-buttons",
                     button {

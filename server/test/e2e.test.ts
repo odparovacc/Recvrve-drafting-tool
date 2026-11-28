@@ -184,6 +184,19 @@ test("a draft between two players, watched", opts, async () => {
   assert.equal((await guest.state((s) => s.takeback === "host")).remaining_ms, null);
   guest.send({ t: "answer", accept: true });
   assert.deepEqual((await host.state((s) => s.takeback === null)).actions, ["Ahri"]);
+  // Back further: to step 1, undoing two actions.
+  guest.send({ t: "act", step: 1, champion: "Annie" });
+  await host.state((s) => s.actions.length === 2);
+  host.send({ t: "act", step: 2, champion: "Ashe" });
+  await guest.state((s) => s.actions.length === 3);
+  guest.send({ t: "takeback", to: 3 });
+  assert.equal((await guest.until("error")).code, "bad_step");
+  guest.send({ t: "takeback", to: 1 });
+  assert.equal((await host.state((s) => s.takeback === "guest")).takeback_to, 1);
+  host.send({ t: "answer", accept: true });
+  const back = await guest.state((s) => s.takeback === null);
+  assert.deepEqual(back.actions, ["Ahri"]);
+  assert.equal(back.takeback_to, null);
   // The guest reconnects with its token; the old connection is replaced.
   const again = await connect(c.room, { seat: welcome.token });
   assert.equal((await again.until("welcome")).you, "guest");

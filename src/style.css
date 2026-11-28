@@ -2391,6 +2391,11 @@ body.dragging-tab, body.dragging-tab * { cursor: grabbing !important; }
 }
 .vs-timer.urgent { color: var(--red); }
 .vs-actions { display: flex; gap: 6px; margin-left: auto; }
+.vs-takeback { display: flex; }
+.vs-takeback-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.vs-takeback-more { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; padding-left: 6px; padding-right: 6px; }
+.vs-takeback-menu { left: auto; right: 0; min-width: 240px; max-height: 60vh; overflow-y: auto; }
+.vs-takeback-menu .menu-item.default { font-weight: 600; color: var(--gold); }
 .modal.versus-window { max-width: 560px; width: 92vw; align-items: stretch; max-height: 86vh; overflow-y: auto; }
 .vs-section { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .vs-section h3 { margin: 0; font-size: 14px; }

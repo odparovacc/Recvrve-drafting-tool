@@ -263,9 +263,15 @@ export class Room extends DurableObject<Env> {
         if (champion !== null && typeof champion !== "string") return "violation";
         return act(draft, seat, step, champion, now);
       }
-      case "takeback":
-        if (!hasOnlyKeys(m, ["t"])) return "violation";
-        return requestTakeback(draft, seat, now);
+      case "takeback": {
+        if (!hasOnlyKeys(m, ["t"], ["to"])) return "violation";
+        const { to } = m;
+        if (to === undefined) return requestTakeback(draft, seat, now);
+        if (typeof to !== "number" || !Number.isInteger(to) || to < 0 || to > 19) {
+          return "violation";
+        }
+        return requestTakeback(draft, seat, now, to);
+      }
       case "answer":
         if (!hasOnlyKeys(m, ["t", "accept"]) || typeof m.accept !== "boolean") return "violation";
         return answerTakeback(draft, seat, m.accept, now);

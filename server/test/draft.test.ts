@@ -182,6 +182,36 @@ test("takeback: pauses, the other player answers, accepting undoes the last acti
   assert.equal(answerTakeback(room, "guest", true, 0)?.code, "no_takeback");
 });
 
+test("takeback to an earlier step: the actions from it on go, that step starts over", () => {
+  const room = started();
+  for (const [i, c] of ["Ahri", "Annie", "Ashe", "Jax", "Kayle", "Zed", "Lux"].entries()) {
+    const t = turn(room)!;
+    assert.equal(act(room, t.seat, i, c, 0), null);
+  }
+  assert.equal(requestTakeback(room, "guest", 1_000, 7)?.code, "bad_step", "not played yet");
+  assert.equal(requestTakeback(room, "guest", 1_000, -1)?.code, "bad_step");
+  assert.equal(requestTakeback(room, "guest", 1_000, 2), null);
+  assert.equal(view(room, 1_000, { host: true, guest: true }, 0).takeback_to, 2);
+  assert.equal(answerTakeback(room, "host", true, 2_000), null);
+  assert.deepEqual(room.actions, ["Ahri", "Annie"]);
+  assert.deepEqual(turn(room), { step: 2, seat: "host" });
+  assert.equal(room.deadline, 32_000);
+  assert.equal(view(room, 2_000, { host: true, guest: true }, 0).takeback_to, null);
+  // Back to the very start.
+  requestTakeback(room, "host", 3_000, 0);
+  answerTakeback(room, "guest", true, 3_000);
+  assert.deepEqual(room.actions, []);
+  assert.deepEqual(turn(room), { step: 0, seat: "host" });
+  // A request without a step (and a room stored before steps) takes back the last action.
+  act(room, "host", 0, "Ahri", 4_000);
+  act(room, "guest", 1, "Annie", 4_000);
+  requestTakeback(room, "host", 5_000);
+  delete room.takebackTo;
+  assert.equal(view(room, 5_000, { host: true, guest: true }, 0).takeback_to, 1);
+  answerTakeback(room, "guest", true, 5_000);
+  assert.deepEqual(room.actions, ["Ahri"]);
+});
+
 test("role phase: both send five distinct roles; a takeback goes back to the draft", () => {
   const room = started({ roles: true });
   playOut(room);

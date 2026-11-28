@@ -85,7 +85,7 @@ The first message must be `hello`; anything else closes the socket.
 | `swap` | | host | swap sides, in the lobby or between games |
 | `hover` | `champion` | the player whose turn it is | the champion locked in if their time runs out; never shown to anyone |
 | `act` | `step`, `champion` | the player whose turn it is | `step` must be the current step (0-19); `champion` is a key, or `null` for no ban (bans only) |
-| `takeback` | | players | ask to take back the last action |
+| `takeback` | `to` (optional) | players | ask to take the draft back to step `to`: the actions from `to` on are undone (`to` is how many stay). Without `to`, the last action |
 | `answer` | `accept` (bool) | the other player | answer a takeback request |
 | `roles` | `roles` | players | the role phase: five roles for the player's picks in pick order, each of `top`, `jungle`, `mid`, `bot`, `support` once |
 | `leave` | | players | give up the seat; the room ends for both |
@@ -108,7 +108,7 @@ The first message must be `hello`; anything else closes the socket.
                "guest": { "name": "Bob", "online": true, "ready": false } },
   "actions": ["Aatrox", null, "Ahri"],
   "remaining_ms": 21500,
-  "takeback": null,
+  "takeback": null, "takeback_to": null,
   "role_status": { "host": false, "guest": false },
   "history": [ { "sides": { "blue": "host", "red": "guest" },
                  "actions": ["..."], "roles": { "host": ["top", "..."], "guest": ["..."] } } ],
@@ -123,6 +123,8 @@ The first message must be `hello`; anything else closes the socket.
   untimed or paused. Clients count down from it; the server's clock decides.
 - `takeback`: `"host"` or `"guest"` while that player's request waits for an answer (the
   timer is paused meanwhile), else `null`.
+- `takeback_to`: the step the waiting request goes back to (how many actions stay), else
+  `null`.
 - `role_status`: whether each player has sent their roles. The roles themselves are only
   shown in `history`, once both have sent them.
 - `history`: the finished games of the series, with sides and roles (`roles` is `null`
@@ -140,9 +142,10 @@ The first message must be `hello`; anything else closes the socket.
   the hovered champion is locked in if it is still allowed; otherwise a ban becomes no
   ban and a pick a random allowed champion. The role phase has `roles_seconds`; a player
   who hasn't sent roles by then gets them in order (top, jungle, mid, bot, support).
-- Takeback: either player may ask during the draft or the role phase; the other answers.
-  Accepting removes the last action (back to the draft if in the role phase, which clears
-  roles sent) and restarts that step's time. Declining resumes the timer. One request at a
+- Takeback: either player may ask during the draft or the role phase, to go back to any
+  step already played (`bad_step` otherwise); the other answers. Accepting removes the
+  actions from that step on (back to the draft if in the role phase, which clears roles
+  sent) and starts that step's time afresh. Declining resumes the timer. One request at a
   time.
 - After the last pick: the role phase if `roles`, else the game is done. A game is
   recorded in `history` when done. Sides stay as they are for the next game unless the

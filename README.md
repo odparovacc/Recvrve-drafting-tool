@@ -950,8 +950,12 @@ connected), whose turn it is, the timer, and buttons:
 - On your turn, click a champion (or ∅ for no ban) to lock it in. Only what you may
   choose is enabled: not your turn, champions already banned or picked, and fearless
   locks are disabled. Groups can't be drafted.
-- **Takeback** asks the other player to undo the last pick or ban; they get a window to
-  accept or decline, and the timer pauses meanwhile.
+- **Takeback** asks the other player to undo the last pick or ban; the **▾** next to it
+  lists every step played so far (newest first, the last one labelled Takeback), to go
+  back further. The other player gets a window to accept or decline, and the timer pauses
+  meanwhile. Accepted, both drafts go back to that step and its time starts over. The
+  tree keeps every node: the selection moves up to that step, the same picks again walk
+  down the existing branch, and a different pick starts a new one.
 - With role selection on, after the last pick each player gives each of their champions
   a role (a window with a timer); the roles show once both have chosen, and become role
   tags on the picks in the tree.

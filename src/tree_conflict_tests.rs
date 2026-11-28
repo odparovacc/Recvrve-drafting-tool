@@ -1345,3 +1345,23 @@ fn follow_or_add_line_merges_into_what_exists() {
     assert!(t.follow_or_add_line(&[]).is_empty());
     check_invariants(&t);
 }
+
+#[test]
+fn a_takeback_of_several_steps_keeps_the_tree_and_branches_only_on_change() {
+    // Versus: the draft went Alistar, Annie, Ashe, Jax, then went back to step 1.
+    let mut t = DraftTree::new();
+    let drafted = t.follow_or_add_line(&[ALISTAR, ANNIE, ASHE, JAX]);
+    let len = t.len();
+    let back = t.follow_or_add_line(&[ALISTAR]);
+    assert_eq!(back, drafted[..1]);
+    assert_eq!(t.len(), len, "nothing is removed");
+    // The same picks again walk down the existing branch.
+    assert_eq!(t.follow_or_add_line(&[ALISTAR, ANNIE, ASHE]), drafted[..3]);
+    assert_eq!(t.len(), len);
+    // A different pick branches off where it differs.
+    let other = t.follow_or_add_line(&[ALISTAR, ANNIE, FIDDLE]);
+    assert_eq!(&other[..2], &drafted[..2]);
+    assert_eq!(t.get(other[2]).unwrap().parent(), Some(drafted[1]));
+    assert_eq!(t.len(), len + 1);
+    check_invariants(&t);
+}

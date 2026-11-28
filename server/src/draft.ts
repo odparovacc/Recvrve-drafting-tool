@@ -60,6 +60,9 @@ export interface Room {
   paused: number | null;
   hover: Partial<Record<Seat, string>>;
   takeback: Seat | null;
+  /** How many actions the waiting takeback keeps: the draft goes back to that step.
+   *  Missing in rooms stored before takebacks could go back further (the last action). */
+  takebackTo?: number | null;
   roles: Partial<Record<Seat, Role[]>>;
   history: Game[];
   closed: null | "left" | "expired";
@@ -156,6 +159,7 @@ export function newRoom(settings: Settings, hostName: string): Room {
     paused: null,
     hover: {},
     takeback: null,
+    takebackTo: null,
     roles: {},
     history: [],
     closed: null,
@@ -237,6 +241,7 @@ function startGame(room: Room, now: number): void {
   room.actions = [];
   room.roles = {};
   room.takeback = null;
+  room.takebackTo = null;
   room.ready = { host: false, guest: false };
   startStep(room, now);
 }
@@ -254,6 +259,7 @@ function finishGame(room: Room): void {
   room.paused = null;
   room.hover = {};
   room.takeback = null;
+  room.takebackTo = null;
   room.ready = { host: false, guest: false };
 }
 
@@ -334,14 +340,25 @@ export function act(
   return null;
 }
 
-export function requestTakeback(room: Room, seat: Seat, now: number): Refusal | null {
+/** Asks to take the draft back to step `to` (that many actions stay; the default, the
+ *  last action only). */
+export function requestTakeback(
+  room: Room,
+  seat: Seat,
+  now: number,
+  to: number = room.actions.length - 1,
+): Refusal | null {
   if (room.closed) return closedRefusal;
   if (room.phase !== "draft" && room.phase !== "roles") {
     return refuse("wrong_phase", "Nothing to take back now.");
   }
   if (room.actions.length === 0) return refuse("nothing", "Nothing to take back yet.");
   if (room.takeback) return refuse("takeback_pending", "A takeback request is waiting.");
+  if (!Number.isInteger(to) || to < 0 || to >= room.actions.length) {
+    return refuse("bad_step", "That step hasn't been played yet.");
+  }
   room.takeback = seat;
+  room.takebackTo = to;
   room.paused = room.deadline === null ? null : Math.max(0, room.deadline - now);
   room.deadline = null;
   return null;
@@ -356,9 +373,11 @@ export function answerTakeback(
   if (room.closed) return closedRefusal;
   if (!room.takeback) return refuse("no_takeback", "There is no takeback request.");
   if (room.takeback === seat) return refuse("own_request", "The other player answers it.");
+  const to = takebackTarget(room);
   room.takeback = null;
+  room.takebackTo = null;
   if (accept) {
-    room.actions.pop();
+    room.actions.length = to;
     room.phase = "draft";
     room.roles = {};
     startStep(room, now);
@@ -367,6 +386,11 @@ export function answerTakeback(
     room.paused = null;
   }
   return null;
+}
+
+/** The step a waiting takeback goes back to. */
+function takebackTarget(room: Room): number {
+  return room.takebackTo ?? room.actions.length - 1;
 }
 
 export function submitRoles(room: Room, seat: Seat, roles: unknown): Refusal | null {
@@ -442,6 +466,7 @@ export function view(
     actions: room.actions,
     remaining_ms: room.deadline === null ? null : Math.max(0, room.deadline - now),
     takeback: room.takeback,
+    takeback_to: room.takeback ? takebackTarget(room) : null,
     role_status: { host: room.roles.host !== undefined, guest: room.roles.guest !== undefined },
     history: room.history,
     spectators,
