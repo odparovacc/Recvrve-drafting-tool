@@ -3,12 +3,14 @@
 //! re-renders when something it reads changes, not whenever the app does.
 
 pub mod groups_panel;
+pub mod help;
 pub mod overlays;
 pub mod pool;
 pub mod share_bar;
 pub mod teams;
 pub mod top_bar;
 pub mod tree_panel;
+pub mod update;
 pub mod versus;
 
 pub use crate::*;
@@ -66,7 +68,10 @@ pub struct Ctx {
     pub active_theme: Memo<theme::Theme>,
     pub share_open: Signal<bool>,
     pub share_draft: Signal<Option<(String, String, String)>>,
+    /// The Settings panel (shortcuts, button settings, view, theme).
     pub help_open: Signal<bool>,
+    /// The Help popup (getting started, the guide).
+    pub guide_open: Signal<bool>,
     pub keybinds: Signal<keys::Keybinds>,
     pub recording: Signal<Option<shortcuts_panel::RecordTarget>>,
     pub kb_message: Signal<Option<String>>,
@@ -107,6 +112,9 @@ pub struct Ctx {
     /// prefill there, and whether a room is being created.
     pub versus: Signal<Option<crate::versus::Session>>,
     pub versus_open: Signal<bool>,
+    /// Updates: the background thread's last report (update.rs), and the update window.
+    pub update_status: Signal<crate::update::Status>,
+    pub update_open: Signal<bool>,
     pub versus_link: Signal<String>,
     pub versus_busy: Signal<bool>,
     /// Counter picks for the team panels (see `counters`).
@@ -159,6 +167,8 @@ pub struct Act {
     pub request_close: Callback<u64>,
     /// Moves a tab to another window (by number), or to a new one.
     pub move_tab: Callback<(u64, Option<u64>)>,
+    /// Update: Restart now (close every window, then the setup starts the new version).
+    pub update_restart: Callback<()>,
     /// Renames a tab; `None` or an empty name gives back its automatic name.
     pub rename_tab: Callback<(u64, Option<String>)>,
     /// Closes this window (its tabs and their autosaves).
@@ -444,7 +454,7 @@ impl LineInfo {
     }
 }
 
-/// Whether a panel button is shown (Help → Button settings).
+/// Whether a panel button is shown (Settings → Button settings).
 pub fn show(settings: &configio::UiSettings, b: buttons::Button) -> bool {
     buttons::shown(&settings.buttons, b)
 }

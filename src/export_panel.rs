@@ -110,7 +110,7 @@ pub fn ExportPanel(
     let mut subtree = use_signal(|| false);
     // Include conflicting branches (left out by default).
     let mut show_conflicts = use_signal(|| false);
-    // Leave out the branches hidden in the graph (Ctrl+H).
+    // Leave out the branches hidden in the graph.
     let mut leave_out_hidden = use_signal(|| false);
     let mut status = use_signal(|| Status::Idle);
     let mut job = use_signal(|| None::<Job>);
@@ -413,9 +413,9 @@ pub fn ExportPanel(
                     }
                     p { class: "export-hint",
                         if leave_out_hidden() {
-                            "Nodes whose branches are hidden in the graph (Ctrl+H) are exported without them."
+                            "Nodes whose branches are hidden in the graph are exported without them."
                         } else {
-                            "Hidden branches (Ctrl+H) are exported like the rest."
+                            "Hidden branches are exported like the rest."
                         }
                     }
                 }

@@ -31,7 +31,7 @@ pub struct XNode {
     pub conflict: Option<bool>,
     /// Role tags (`0` = any role).
     pub roles: u8,
-    /// On a marked line (Ctrl+M): the node is marked or leads to a marked node.
+    /// On a marked line (Alt+S): the node is marked or leads to a marked node.
     pub starred: bool,
 }
 

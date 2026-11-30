@@ -320,7 +320,7 @@ pub fn TreePanel() -> Element {
                                     }
                                     "Include groups"
                                 }
-                                label { class: "find-check", title: "Also look inside branches hidden with Ctrl+H (going to a match there shows it)",
+                                label { class: "find-check", title: "Also look inside hidden branches (going to a match there shows it)",
                                     input {
                                         r#type: "checkbox",
                                         checked: opts.search_hidden,

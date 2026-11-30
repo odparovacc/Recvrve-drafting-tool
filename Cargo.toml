@@ -4,6 +4,8 @@ version = "0.2.1"
 edition = "2024"
 license = "GPL-2.0-or-later"
 description = "Recvrve: League of Legends draft preparation"
+# The app; src/bin/recvrve-release.rs is the release signing tool.
+default-run = "draftree"
 
 [dependencies]
 ab_glyph = "0.2.32"
@@ -24,6 +26,9 @@ tiny-skia = "0.12.0"
 ureq = { version = "3.5.0", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
 # Versus mode (src/versus): WebSockets over the same TLS stack as the counter data.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+# Update manifests are signed with Ed25519, and setups checked with SHA-256 (src/update.rs):
+# the same crypto library rustls uses.
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustls-platform-verifier = "0.7"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

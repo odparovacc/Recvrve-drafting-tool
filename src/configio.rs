@@ -39,6 +39,11 @@ struct Installed {
     documents: PathBuf,
 }
 
+/// Whether this copy was installed by the setup program (see [`installed`]).
+pub fn is_installed() -> bool {
+    installed().is_some()
+}
+
 fn installed() -> Option<&'static Installed> {
     static INSTALLED: OnceLock<Option<Installed>> = OnceLock::new();
     INSTALLED
@@ -217,6 +222,9 @@ pub struct UiSettings {
     /// Versus mode: the server (see `versus::server_origin`) and the display name.
     pub versus_server: String,
     pub versus_name: String,
+    /// Updates: install new versions automatically, ask first, or don't look (see
+    /// update.rs; installed copies only).
+    pub update_mode: crate::update::Mode,
     /// Panel sizes, set by dragging the splitters.
     pub layout: Layout,
     /// Champion tile size in pixels (the top bar slider).
@@ -266,6 +274,7 @@ impl Default for UiSettings {
             search_ignores_filters: false,
             versus_server: crate::versus::DEFAULT_SERVER.to_string(),
             versus_name: String::new(),
+            update_mode: crate::update::Mode::Automatic,
             layout: Layout::default(),
             tile_size: TILE_DEFAULT,
             theme: crate::theme::DEFAULT_THEME.to_string(),
@@ -444,6 +453,7 @@ mod tests {
             search_ignores_filters: true,
             versus_server: "https://example.com".into(),
             versus_name: "Alice".into(),
+            update_mode: crate::update::Mode::Ask,
             layout: Layout {
                 side: 300.0,
                 ..Layout::default()

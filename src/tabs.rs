@@ -203,6 +203,12 @@ pub fn next_tab(tabs: &[TabInfo], id: u64) -> Option<u64> {
     Some(tabs[(i + 1) % tabs.len()].id)
 }
 
+/// The tab before `id`, wrapping around to the last.
+pub fn prev_tab(tabs: &[TabInfo], id: u64) -> Option<u64> {
+    let i = tabs.iter().position(|t| t.id == id)?;
+    Some(tabs[(i + tabs.len() - 1) % tabs.len()].id)
+}
+
 /// The tab to show after closing `id`: the one to its right, else the one to its left.
 pub fn neighbour(tabs: &[TabInfo], id: u64) -> Option<u64> {
     let i = tabs.iter().position(|t| t.id == id)?;
@@ -296,6 +302,10 @@ mod tests {
         assert_eq!(ids(&list), [4, 2, 3, 1]);
         assert_eq!(next_tab(&list, 3), Some(1));
         assert_eq!(next_tab(&list, 1), Some(4));
+        // [4, 2, 3, 1]: before 4 wraps to the last.
+        assert_eq!(prev_tab(&list, 4), Some(1));
+        assert_eq!(prev_tab(&list, 3), Some(2));
+        assert_eq!(prev_tab(&list, 9), None);
         assert_eq!(neighbour(&list, 2), Some(3));
         assert_eq!(neighbour(&list, 1), Some(3));
         assert_eq!(neighbour(&tabs(&[7]), 7), None);

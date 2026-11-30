@@ -15,6 +15,7 @@ pub fn TopBar() -> Element {
         dialog_open,
         fullscreen,
         mut help_open,
+        mut guide_open,
         mut fearless_open,
         versus,
         mut versus_open,
@@ -277,6 +278,7 @@ pub fn TopBar() -> Element {
                 }
             }
             div { class: "controls",
+                super::update::UpdateButton {}
                 if show(&settings, buttons::Button::Save) {
                     div { class: "menu-wrap",
                         button {
@@ -443,10 +445,17 @@ pub fn TopBar() -> Element {
                     }
                 }
                 button {
-                    class: if help_open() { "btn active" } else if !settings.help_seen { "btn help-glow" } else { "btn" },
-                    title: format!("Keyboard shortcuts, button settings, view and theme{}", keys::hint_suffix(keys::Action::Help)),
-                    onclick: move |_| help_open.toggle(),
+                    class: if guide_open() { "btn active" } else if !settings.help_seen { "btn help-glow" } else { "btn" },
+                    title: "How to get started, and the full guide",
+                    onclick: move |_| guide_open.toggle(),
                     "Help"
+                }
+                button {
+                    class: if help_open() { "btn icon-btn active" } else { "btn icon-btn" },
+                    title: format!("Settings: keyboard shortcuts, button settings, view and theme{}", keys::hint_suffix(keys::Action::Help)),
+                    "aria-label": "Settings",
+                    onclick: move |_| help_open.toggle(),
+                    super::help::CogIcon {}
                 }
             }
         }

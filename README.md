@@ -32,10 +32,11 @@ iscc installer\recvrve.iss
 
 The setup lands in `target\installer\`. The **Windows installer** GitHub Actions workflow
 does the same on a Windows runner: run it from the Actions tab, or push a tag like `v0.2.1`
-to attach the setup to a (pre-)release.
+to attach the setup to a (pre-)release and publish it as an update (see `RELEASING.md`).
 
 The wizard: a welcome page titled "Recvrve 0.2.1 Beta", the license (GNU GPL v2 or later, with the font and
-Riot Games notices), the install folder (`Program Files\Recvrve`), the Start menu folder,
+Riot Games notices), the install folder (`%LOCALAPPDATA%\Programs\Recvrve`: Recvrve installs
+for the current user, without administrator rights, so it can update itself), the Start menu folder,
 a desktop shortcut and the `.dts` / `.dtt` file associations (both optional), then install
 and finish with "Launch Recvrve". Music plays while the wizard is open, quietly, with a
 **Mute music** button at the bottom left; silent installs (`/SILENT`, `/VERYSILENT`) skip it.
@@ -44,13 +45,45 @@ The app's window runs on Microsoft's WebView2 Runtime. Windows 11 and up-to-date
 have it; otherwise the setup downloads Microsoft's bootstrapper and installs it. The
 uninstaller (Settings → Apps) removes the program but leaves saves and settings.
 
-An installed copy (marked by the `recvrve-installed` file next to `Recvrve.exe`) can't
-write to Program Files, so it keeps:
+A copy installed for all users by an older setup (in Program Files) is removed first:
+the setup explains why and Windows asks for permission once; saves and settings stay.
+Running a setup over the installed copy updates it, skipping the pages already answered;
+a setup older than the installed version changes nothing.
+
+An installed copy (marked by the `recvrve-installed` file next to `Recvrve.exe`) keeps its
+own files outside the program folder:
 
 - settings, keybinds, group configs and themes in `%APPDATA%\Recvrve\config`, copied
   from the shipped `config` on the first start (shipped defaults are refreshed on updates;
   your own files are never overwritten);
 - saves, exports and autosaves in `Documents\Recvrve\`.
+
+### Updates
+
+An installed copy looks for a newer version a few seconds after it starts and every six
+hours, in the public [releases repository](https://github.com/odparovacc/recvrve-releases/releases).
+Settings (⚙) → View ▾ → **Updates** chooses how:
+
+- **Automatic** (the default): the new version downloads in the background, and the top
+  bar shows **Update ready**. It installs when you close Recvrve (silently; the next start is
+  the new version). **Restart now** in the update window closes every window (asking about
+  unsaved tabs as usual), installs and opens the new version. Not while in a versus room.
+- **Ask first**: the top bar shows **Update to X**; the update window shows what's new and
+  downloads it when you say so.
+- **Off**: no looking; **Check for updates** in the same menu still looks.
+
+Every update is checked before it runs: its description must carry the release key's
+signature (the public half is built into the app) and the download must match the size and
+SHA-256 it names, else it is refused and deleted. Downloads go to
+`%LOCALAPPDATA%\Recvrve\updates\` (the setup's log too, as `setup.log`). A release can also
+say that versus needs a newer version, for server changes older copies can't follow; such
+copies then ask you to update before playing versus. Copies run from source, and builds
+without the release key, don't look for updates.
+
+To try it without a release, a debug build can be pointed at a test server:
+`RECVRVE_UPDATE_MANIFEST=http://127.0.0.1:8900/latest.json RECVRVE_UPDATE_KEY=<public key>
+cargo run` (make the files with `cargo run --bin recvrve-release`; on Linux the last step
+only logs which setup it would run).
 
 Running from source, or a copy without the marker, keeps everything next to the working
 directory or the executable, as before. Release builds on Windows open without a console
@@ -86,7 +119,7 @@ From the first Shift + click until Shift is released, every other shortcut is of
 or Ctrl + Z do nothing then), so the tree can't change under the pending selection. If the
 window loses focus while Shift is held, that counts as releasing it.
 
-The modifier can be changed under **Help → Customize** (Shift, Ctrl, Alt, Ctrl + Shift,
+The modifier can be changed under **Settings (⚙) → Customize** (Shift, Ctrl, Alt, Ctrl + Shift,
 Alt + Shift or Ctrl + Alt); it is stored as `"branch-click"` in `config/keybinds.json`.
 Extra modifiers held with it are fine. Some Linux desktops use Alt + drag to move
 windows, so Alt may not reach the app.
@@ -119,7 +152,7 @@ panels get a dashed outline and a note over the search box says so. In sandbox m
 - Each placement or emptying is one undo step.
 
 Clicking a node in the graph, Esc, Ctrl + Shift + \\ again, switching tabs or follow mode
-leave sandbox mode; the lines made in it stay. Keyboard navigation (Shift + Z, Ctrl + B,
+leave sandbox mode; the lines made in it stay. Keyboard navigation (Shift + Z, Alt + B,
 ...) keeps it. Middle-click on a pick still edits its role tags. With several nodes
 selected, only the main one counts.
 
@@ -144,15 +177,15 @@ several Ctrl + clicks in a row each add another copy. It's one undo step.
 - At the start node, Ctrl + click is an ordinary click. Nothing happens in follow mode, or
   when the branch above the selected node conflicts.
 
-Ctrl + D (an empty copy, see [Duplicating branches](#duplicating-branches)) still works as
-before. The modifier can be changed under **Help → Customize** like the branch click,
+Alt + N (an empty copy, see [Duplicating branches](#duplicating-branches)) still works as
+before. The modifier can be changed under **Settings (⚙) → Customize** like the branch click,
 but never to the same keys; it is stored as `"copy-click"` in `config/keybinds.json`.
 When both are held (Ctrl + Shift by default), the one with more modifiers wins, the
 branch click on a tie.
 
 ### Editing a node's value
 
-**Ctrl + W** turns on set mode for the selected node (a banner above the grid says
+**Alt + W** turns on set mode for the selected node (a banner above the grid says
 so; Esc cancels). The next champion or group clicked becomes that node's value, and its
 subtree is kept. The grid then shows what fits *at* the node rather than after it:
 
@@ -193,7 +226,7 @@ If a fearless ban is reached first, the line is unreachable rather than conflict
 Conflicting branches can be selected, edited and deleted, but nothing new can be added
 below them until the conflict is fixed: either set the conflicting node itself to
 another value, or change the value above. **Remove conflicting** in the graph header
-(Ctrl + Alt + C) deletes them all; **Restore conflicting** (Ctrl + Shift + C, or Ctrl + Z)
+(Alt + C) deletes them all; **Restore conflicting** (Alt + Shift + C, or Ctrl + Z)
 brings them back. Exports leave
 them out unless **Show conflicting branches** is ticked; then they are drawn faded with
 green lines, labelled "conflict" on cards and tagged `conflict="true"` (where the line
@@ -203,14 +236,13 @@ breaks) or `conflict="below"` in XML.
 
 | Keys | Copies | The copy starts |
 |---|---|---|
-| Ctrl + D | the selected node and everything below it | next to the selected node |
-| Ctrl + Alt + D | the line from Blue Ban 1 down to the selected node | as a new Blue Ban 1 branch |
-| Ctrl + Shift + D | that line and everything below the selected node | as a new Blue Ban 1 branch |
+| Alt + N | the selected node and everything below it | next to the selected node |
+| Alt + L | the line from Blue Ban 1 down to the selected node | as a new Blue Ban 1 branch |
+| Alt + Shift + L | that line and everything below the selected node | as a new Blue Ban 1 branch |
 
 The copy's first node is Empty (No ban at bans), since it can't repeat its sibling's
 champion; everything else keeps its values and role tags. The copy of the selected node is
-selected afterwards, so Ctrl + W can give the copy its own value right away. Some
-Linux desktops use Ctrl + Alt + D themselves.
+selected afterwards, so Alt + W can give the copy its own value right away.
 
 ### Selecting several nodes
 
@@ -225,11 +257,11 @@ With several nodes selected:
 
 - **Grid clicks** and Shift + click batches apply to every selected node; afterwards the
   new children are the selection.
-- **Delete**, **Ctrl + H** (hide or show), **Ctrl + Shift + W** (empty), **Alt + 1 … 5**
-  (role tags, on the selected picks), **Ctrl + M** (mark) and **Ctrl + D** (duplicate,
+- **Delete**, **Alt + H** (hide or show), **Alt + O** (empty), **Alt + Shift + 1 … 5**
+  (role tags, on the selected picks), **Alt + S** (mark) and **Alt + N** (duplicate,
   the copies become the selection) act on all of them.
-- Ctrl + W, Ctrl + Alt + D, Ctrl + Shift + D, Ctrl + ← / → and dropping a tile only act on
-  the gold node. Ctrl + B / Shift + B move the gold node and keep the selection.
+- Alt + W, Alt + L, Alt + Shift + L, Ctrl + ← / → and dropping a tile only act on
+  the gold node. Alt + B / Alt + Shift + B move the gold node and keep the selection.
 - Shift + Z / Shift + X, clicking a node, loading, Reset, undo and redo clear the selection.
   Right-click deletes only the clicked branch and clears the selection.
 
@@ -248,7 +280,7 @@ Each of these is one undo step, however many nodes it changes.
   when you drop to move it instead. The target has to be one draft step above the dragged
   node: it turns green when it takes the drop, red when it doesn't. Dragging a selected
   node takes the whole selection along. Dragging a champion, group or Empty tile from the
-  selection panel onto a graph node gives that node the tile's value, like Ctrl + W. The
+  selection panel onto a graph node gives that node the tile's value, like Alt + W. The
   graph scrolls near its edges while you drag, and Esc cancels.
 - **Swap values:** hold **Alt** when you drop a node on another node, anywhere in the tree,
   to swap their values (say Red Pick 1 Amumu and Blue Ban 1 Aatrox become Red Pick 1
@@ -268,13 +300,13 @@ conflicting. Role tags that don't fit the new line are dropped, and a notice say
 
 ### Marks
 
-**Ctrl + M** marks the selected node, and pressing it again removes the mark. Every node on
+**Alt + S** marks the selected node, and pressing it again removes the mark. Every node on
 the line from the start down to a marked node gets a small gold star in its bottom-right
-corner, so you can follow the lines that matter. Pressing Ctrl + M on a node that only has a
+corner, so you can follow the lines that matter. Pressing Alt + S on a node that only has a
 star (because of a mark below it) removes the marks below it. A node whose branches are
 hidden shows a star when they contain a marked line.
 
-**Marked only** in the Draft tree header (shown under Help → Button settings) shows just the starred lines; it turns itself off
+**Marked only** in the Draft tree header (shown under Settings (⚙) → Button settings) shows just the starred lines; it turns itself off
 when no marks are left. Marks are an undo step, are saved with the tree, and show up in
 exports (see below).
 
@@ -290,15 +322,15 @@ differ resets them to the defaults.
 
 ### Working with large trees
 
-- **Hiding branches (Ctrl + H, or Hide branches in the Draft tree header):** hides
+- **Hiding branches (Alt + H, or Hide branches in the Draft tree header):** hides
   everything below the selected node. The nodes stay in the tree; the node turns round,
   with four small satellites and the number of hidden nodes in the color of the line
   into it (gold on the selected line, the fearless colors for unreachable branches, green
-  for conflicts). The number replaces a ban's red sign. Ctrl + H again (or Show branches)
-  shows them; **Show all** (Ctrl + Shift + H) shows every hidden branch. Hiding isn't an
+  for conflicts). The number replaces a ban's red sign. Alt + H again (or Show branches)
+  shows them; **Show all** (Alt + Shift + H) shows every hidden branch. Hiding isn't an
   edit, so undo doesn't step through it, and it is saved with the tree. Whatever selects a
   node inside hidden branches (a grid click, Shift + X, Find, a Shift + click batch) shows
-  the hidden nodes above it; Ctrl + B / Shift + B skip nodes inside hidden branches.
+  the hidden nodes above it; Alt + B / Alt + Shift + B skip nodes inside hidden branches.
 - **Find (Ctrl + F):** a bar above the graph. Type part of a champion's name, or a group's
   name or label (TOP, G2, …); matches get a cyan ring and the bar shows "3 / 12".
   **Enter / Shift + Enter** (or ↓ / ↑ in the Find box) select the next / previous match in the graph's order,
@@ -319,7 +351,7 @@ differ resets them to the defaults.
   while a popup or menu is open, and in text fields they move the text cursor as usual.
 - **Zoom (Ctrl + mouse wheel over the graph, or Ctrl + = / Ctrl + -):** 30–200 %, kept for
   each graph direction (Ctrl + = also works as Ctrl + + and with the numpad's + and -;
-  Ctrl + Shift + 0 goes back to 100 %);
+  Ctrl + 0 goes back to 100 %);
   the point under the mouse stays put. The step labels keep their size, and the turn and
   phase lines follow the zoom. Left to right, 100 % fits all draft steps into the width as
   before; zooming in scrolls. The chip next to "Draft tree" shows the zoom; click it to go
@@ -330,12 +362,12 @@ differ resets them to the defaults.
   value. It only shows; the team panels keep showing the selected node. The **Previews**
   button in the top bar turns them on and off (on by default). **Tooltips** turns on the
   browser's tooltips on graph nodes, with debug details (off by default). Both buttons are
-  hidden by default; show them under **Help → Button settings**.
+  hidden by default; show them under **Settings (⚙) → Button settings**.
 
 ## Follow mode
 
 During a real draft (a scrim, a stage game on stream), **Follow** in the top bar (shown
-under Help → Button settings) or
+under Settings (⚙) → Button settings) or
 **Ctrl + Shift + L** lets you enter each action as it happens and see what you prepared for it.
 It starts from the empty draft; while it is on, the tree can't be changed.
 
@@ -368,8 +400,8 @@ Several trees can be open at once, each in a tab in the top bar to the right of 
 size slider.
 
 - **New tab:** **+** or **Ctrl + T** opens an empty tree with the active tab's groups.
-- **Switching:** click a tab, or **Alt + `** for the next one (some Linux desktops use
-  Alt + ` themselves; it can be changed in Help → Customize).
+- **Switching:** click a tab, or **Ctrl + Tab** / **Ctrl + Shift + Tab** for the next /
+  previous one (**Alt + `** works too for the next one).
 - **Names:** the team names when one is set ("G2 vs Fnatic"), otherwise the file the tree
   came from, otherwise "Draft 1", "Draft 2", …. A dot marks unsaved changes, a ▶ follow
   mode; hovering a tab shows its file.
@@ -380,9 +412,8 @@ size slider.
   the file name (characters files can't have become `_`), and the autosave keeps it, so a
   restored tab keeps its name. Renaming doesn't rename a file that's already saved, and
   loading a file names the tab automatically again.
-- **Closing:** the tab's **×** or a middle click. A tab with unsaved changes asks first.
-  Closing the last tab leaves a new empty one. (Ctrl + W still sets a node's value; it
-  doesn't close tabs.)
+- **Closing:** the tab's **×**, a middle click or **Ctrl + W** (the active tab). A tab with unsaved changes asks first.
+  Closing the last tab leaves a new empty one.
 - **Order:** drag a tab onto another to move it before or after it. When the tabs don't fit,
   they shrink and then scroll (with the mouse wheel over them).
 - **Loading:** **Load**, a pasted tree string and a merge result open in a new tab, or in
@@ -421,7 +452,7 @@ is selected, so loading the file opens that draft state. It adds 1-3 bytes; with
 loaded tree opens at the root.
 
 Save files also store the fearless draft state, role tags, repeated empty siblings,
-conflicting branches, hidden branches (Ctrl + H), marks (Ctrl + M), the team names and
+conflicting branches, hidden branches (Alt + H), marks (Alt + S), the team names and
 the patch, which all load exactly as they were saved. The current format is version 7;
 versions 5 and 6 still load (with no marks or names, and for version 5 nothing hidden),
 older ones don't.
@@ -435,7 +466,7 @@ size, before anything is built, so a broken or hostile file can't freeze the app
 Every two minutes, the tabs whose tree changed since the last autosave are written to
 `saves/autosave/` (in the compact format, on a background thread, so it doesn't slow the
 app down; unchanged tabs cost nothing, and new tabs nobody touched are skipped). **View →
-Autosave** (in Help) sets the interval (every 1, 2, 5 or 10 minutes) or turns it off.
+Autosave** (in Settings) sets the interval (every 1, 2, 5 or 10 minutes) or turns it off.
 
 Each run of the app has its own folder there (with a list of tabs per window), deleted
 when the app closes normally; a window closed on its own takes its tabs' files with it. If the
@@ -473,7 +504,7 @@ to any config file at any time.
 
 ### Merging save files
 
-**Merge…** next to Load (shown under Help → Button settings) opens a panel: add any number of save files (in several rounds, from
+**Merge…** next to Load (shown under Settings (⚙) → Button settings) opens a panel: add any number of save files (in several rounds, from
 any folders), remove ones you don't want, tick any **open tabs** to merge their trees
 too, and press **Merge**. The result is saved as a `.dtt` file (the dialog starts in
 `saves/` with the name `merged-YYYYMMDD-HHMM.dtt`) and opened in a new tab like any save,
@@ -509,47 +540,49 @@ loading a bad tree.
 |---|---|
 | Shift + Click | Add a champion or group as a new branch without moving; releasing Shift selects the last one clicked |
 | Shift + Z / Shift + X | Go to the parent / go down (the only child, or the last one visited) |
-| Ctrl + B / Shift + B | Next / previous node at the same depth, anywhere in the tree |
+| Alt + B / Alt + Shift + B | Next / previous node at the same depth, anywhere in the tree |
 | Shift + Click Empty | Add another empty branch, even if one exists |
 | Ctrl + Click a champion or group | Copy the selected node and everything below it with that value in its place |
 | Click a pick or ban slot / drop a tile on it | Sandbox mode with that slot chosen: each value put there makes a new line (again: empty it and unchoose it) |
 | Ctrl + Shift + \\ | Sandbox mode on or off |
-| Ctrl + W | Set the selected node's value: the next grid click replaces it |
-| Ctrl + Shift + W | Empty the selected node (No ban at bans, Empty at picks) |
-| Ctrl + D | Duplicate the selected node's branch (the copy starts empty) |
-| Ctrl + Alt + D | Duplicate the line from Blue Ban 1 down to the selected node |
-| Ctrl + Shift + D | Duplicate that line and everything below the selected node |
+| Alt + W | Set the selected node's value: the next grid click replaces it |
+| Alt + O | Empty the selected node (No ban at bans, Empty at picks) |
+| Alt + N | Duplicate the selected node's branch (the copy starts empty) |
+| Alt + L | Duplicate the line from Blue Ban 1 down to the selected node |
+| Alt + Shift + L | Duplicate that line and everything below the selected node |
 | Delete | Delete the selected nodes and their subtrees (not while typing in a text field) |
 | Ctrl + Click / drag on empty graph space | Add or remove a node from the selection / box select (Ctrl adds) |
 | Ctrl + C / Ctrl + X / Ctrl + V | Copy / cut the selected branches / paste them below the selected node |
 | Ctrl + ← / Ctrl + → | Move the selected node earlier / later among its siblings |
-| Ctrl + M | Mark or unmark the selected nodes |
+| Alt + S | Mark or unmark the selected nodes |
 | Drag a node / Shift + drag | Copy / move its branch below another node |
 | Alt + drag a node onto another | Swap their values |
 | Drag a selection tile onto a node | Give the node that value |
-| Ctrl + H / Ctrl + Shift + H | Hide or show the selected node's branches / show all hidden branches |
-| Ctrl + Alt + H | Hide or show the branches below unreachable (fearless) nodes |
-| Ctrl + Alt + U / Ctrl + Shift + U | Remove unreachable branches / restore the last removed ones |
-| Ctrl + Alt + C / Ctrl + Shift + C | Remove conflicting branches / restore the last removed ones |
-| Ctrl + R | Reset: delete the whole tree (Ctrl + Z brings it back) |
+| Alt + H / Alt + Shift + H | Hide or show the selected node's branches / show all hidden branches |
+| Alt + J | Hide or show the branches below unreachable (fearless) nodes |
+| Alt + U / Alt + Shift + U | Remove unreachable branches / restore the last removed ones |
+| Alt + C / Alt + Shift + C | Remove conflicting branches / restore the last removed ones |
+| Alt + Shift + R | Reset: delete the whole tree (Ctrl + Z brings it back) |
 | Ctrl + F | Find in the tree (Enter / Shift + Enter: next / previous match while the bar is open) |
 | Ctrl + mouse wheel / Ctrl + = / Ctrl + - | Zoom the graph |
-| Ctrl + Shift + 0 | Graph zoom back to 100% |
+| Ctrl + 0 | Graph zoom back to 100% |
 | Arrow keys | Move the graph's view (the selection stays) |
-| Ctrl + T / Alt + ` | New tab / next tab |
+| Ctrl + T / Ctrl + W | New tab / close the active tab |
+| Ctrl + Tab / Ctrl + Shift + Tab (or Alt + `) | Next / previous tab |
 | Ctrl + Shift + N | Move the active tab to a new window |
 | Ctrl + Shift + L | Start or leave follow mode |
-| Ctrl + L / Ctrl + Shift + M / Ctrl + Shift + E | Load / Merge / open the Export menu |
+| Ctrl + O / Alt + M / Alt + X | Load / Merge / open the Export menu |
 | Backspace | Follow mode: take back the last action |
 | Ctrl + Z / Ctrl + Y (or Ctrl + Shift + Z) | Undo / redo tree changes |
 | Ctrl + S | Save as compact `.dts` |
-| Ctrl + 1 … 9 / Ctrl + 0 | Toggle the first nine selection filters / turn all off |
-| Ctrl + Q | Switch selection filters between union and intersection |
-| Ctrl + E | Apply selection filters to representational groups too |
-| Ctrl + G | Open the fearless draft editor |
+| Alt + 1 … 9 / Alt + 0 | Toggle the first nine selection filters / turn all off |
+| Alt + I | Switch selection filters between union and intersection |
+| Alt + R | Apply selection filters to representational groups too |
+| Alt + G | Open the fearless draft editor |
 | F11 | Fullscreen (Esc leaves it) |
-| F1 | Open or close Help |
-| Alt + 1 … 5 | Toggle the Top / Jungle / Mid / Bot / Support tag of the selected pick |
+| F1 | Open or close Help (getting started) |
+| Ctrl + , | Open or close Settings (shortcuts, button settings, view, theme) |
+| Alt + Shift + 1 … 5 | Toggle the Top / Jungle / Mid / Bot / Support tag of the selected pick |
 | Middle-click a pick | Edit its role tags |
 | Esc | Close popups and editors; with nothing open, leave fullscreen |
 
@@ -559,16 +592,27 @@ only stores what changed (a few dozen bytes for a single edit, even in a large t
 
 ### Changing shortcuts
 
-The **Help** button (or **F1**, which also closes it) lists the shortcuts in use. The panel
-fits the window, and scrolls when the window is too small for it. Next to its title sit
-**Customize**, **Button settings** (see below), and the **View ▾** and theme menus. Until
-Help has been opened once, its button glows softly (remembered in `config/settings.json`).
+The **Settings** button (the ⚙ at the far right of the top bar, or **Ctrl + ,**, which also
+closes it) lists the shortcuts in use. The panel fits the window, and scrolls when the window is too
+small for it. Next to its title sit **Customize**, **Button settings** (see below), and the
+**View ▾** and theme menus.
+
+**Search settings** (the box at the end of that row) marks every match of the typed text in
+what the panel shows: the shortcut list, the editor or Button settings, or the View or theme
+menu while one is open. The count says which match is current; **Enter** / **Shift +
+Enter** go to the next / previous one, scrolling to it. Marks follow the panel as it changes.
+
+**Help** (or **F1**), next to it, shows how to get started (clicking champions, Shift + click, Ctrl +
+click, choosing a value from the side panels, deleting branches) and **Open the full guide**,
+which opens this README in the browser (the address is `README_URL` in `src/links.rs`).
+Until Help has been opened once, its button glows softly (remembered in
+`config/settings.json`).
 **Customize** lists every keyboard action:
 
 - Click a shortcut, then press the new keys. Esc cancels.
 - **+** adds another shortcut for the action; **×** removes one. An action can have
   several shortcuts or none.
-- A shortcut needs at least two keys pressed together, such as Ctrl + K, Alt + 3 or
+- A shortcut needs at least two keys pressed together, such as Ctrl + K, Alt + Shift + 3 or
   Shift + K. Single keys are refused, apart from the shipped F1, F11 and Delete, which can be
   removed and brought back with **Reset**.
 - A combo does one thing: a combo already used by another action moves to the new one,
@@ -579,14 +623,21 @@ Help has been opened once, its button glows softly (remembered in `config/settin
 
 Changes are saved right away to `config/keybinds.json` (with a `.bak` of the previous
 version) and load at the next start. The file lists every action with its combos, e.g.
-`"set-value": ["Ctrl+W"]`, and can be edited by hand: actions missing from it get their
+`"set-value": ["Alt+W"]`, and can be edited by hand: actions missing from it get their
 defaults, and combos that break the rules above are skipped with a notice at startup.
-Tooltips name the current shortcuts. Letters follow the keyboard layout; digits and other
-keys are the physical keys, so Ctrl + 1 … 9 work on any layout.
+Tooltips name the current shortcuts.
+
+The defaults stay clear of keys browsers use for something else (Ctrl + D, Ctrl + H,
+Ctrl + R, Ctrl + 1 … 9 and so on), and of Ctrl + Alt, which is AltGr on many keyboards and
+types characters; keys that mean the same in a browser (Ctrl + S, Ctrl + F, Ctrl + T,
+Ctrl + W, Ctrl + Tab, Ctrl + 0) do the same here. A `keybinds.json` saved before a default
+changed gets the new default for every shortcut still at the old one; shortcuts you chose
+stay. Letters follow the keyboard layout; digits and other
+keys are the physical keys, so Alt + 1 … 9 work on any layout.
 
 ### Button settings
 
-**Help → Button settings** has a checkbox for every panel button, in sections for the top
+**Settings (⚙) → Button settings** has a checkbox for every panel button, in sections for the top
 bar, champions, representational groups and draft tree, with each button's shortcut next to
 it. A hidden button leaves its panel; shown again, it comes back in its usual place. Its
 shortcut works either way. **Show all** shows every button, **Reset to defaults** goes back
@@ -638,7 +689,7 @@ configs with **Load RGroup config** empties every user-group node and clears und
 Selection groups only filter which tiles the champion and group panels show; they never
 affect the tree or the draft. They load at startup from `config/selectiongroups.json` and
 appear as toggle buttons above the search bar. By default they filter only champions; the
-**RGroup filter** toggle (Ctrl+E) makes them filter representational groups too.
+**RGroup filter** toggle (Alt + R) makes them filter representational groups too.
 
 ```json
 { "groups": [ { "name": "Support", "champions": [16, 26, 7, 190], "note": "..." } ] }
@@ -647,8 +698,8 @@ appear as toggle buttons above the search bar. By default they filter only champ
 `champions` may list champion values and group values (presets 2-15, user groups 190-255),
 so a filter can show representational group tiles too. Groups are identified by their
 position in the file, so names may repeat. With several filters on, the **Union** /
-**Intersection** button in the champions panel (shown under Help → Button settings) or
-Ctrl + Q decides how they combine (union after every start).
+**Intersection** button in the champions panel (shown under Settings (⚙) → Button settings) or
+Alt + I decides how they combine (union after every start).
 The search box narrows the result further. The default file has rough Top / Jungle / Mid /
 ADC / Support lists meant to be reviewed and edited.
 
@@ -656,7 +707,7 @@ The **All** toggle at the right end of the search box makes the search ignore th
 with it on, typed text finds every champion whose name matches, even ones the active
 filters hide (with Top and Jungle on, "yuumi" still shows Yuumi). With the search box
 empty the filters apply as usual. The setting is remembered between runs, and the toggle
-can be hidden under Help → Button settings.
+can be hidden under Settings (⚙) → Button settings.
 
 ## Editing groups in the app
 
@@ -700,7 +751,7 @@ the editor, saved or not.
   spread to the right in the order they were added, and horizontal lines separate the turns
   (thicker between ban and pick phases). The root starts in the middle of the panel and the
   tree grows around it; the labels stay on the left while the graph scrolls sideways, and
-  it scrolls up and down when all steps don't fit. **Help → View → Graph** switches to **Left to right** (the older view, described
+  it scrolls up and down when all steps don't fit. **Settings (⚙) → View → Graph** switches to **Left to right** (the older view, described
   under "Fitting the graph" below) and back; the choice is saved.
 - **Phase shading:** behind the graph (and its step labels), the ban phases are shaded
   red and the pick phases dark blue, the first ban and pick phase a little stronger than
@@ -750,10 +801,10 @@ the editor, saved or not.
   column, the graph scales itself down, so every step is visible without scrolling
   sideways. The step headers (BB1, RB1, … RP5: team, ban/pick, number) stay at the top
   while the graph scrolls, and the step chosen next is underlined.
-- **Hiding panels:** the ▾ in a panel's top-right corner, or **View ▾** in the Help panel,
+- **Hiding panels:** the ▾ in a panel's top-right corner, or **View ▾** in the Settings panel,
   hides a panel; it collapses to a bar that brings it back when clicked. The two team panels
   hide and show together.
-- **Animations:** **Help → View → Animations** picks **Smooth** (the default) or **Low spec**
+- **Animations:** **Settings (⚙) → View → Animations** picks **Smooth** (the default) or **Low spec**
   (the app as it was before animations: only a few quick hover effects, for slow
   computers). Smooth adds, using only cheap effects (opacity, scaling and moving):
   - in the graph, a new node pops in, nodes glide to their new places when an edit moves
@@ -761,7 +812,7 @@ the editor, saved or not.
     selected node pops, the path to it draws itself from the start down, a Find jump
     flashes, follow mode fades lines in and out, zooming eases to the new size, and the
     view glides to a selected node off screen;
-  - menus, popups, the Help panel and previews fade and grow in; buttons change color
+  - menus, popups, the Settings panel and previews fade and grow in; buttons change color
     smoothly and press in; new tabs slide in; ruled-out tiles fade; a pick settles into its
     slot, and the slot to fill next glows softly; a highlight slides along the bottom step
     bar; notices slide out; a theme change fades between colors; a panel shown again fades
@@ -780,12 +831,12 @@ the editor, saved or not.
   **Esc** leaves it (after closing any open popup first).
 - **Draft tree header:** **Delete** (the selected action and everything after it) and
   **Reset** (the whole tree) sit next to the "Draft tree" title, when shown under
-  **Help → Button settings** (hidden by default).
+  **Settings (⚙) → Button settings** (hidden by default).
 - **Panel headers:** the buttons of the champions and groups panels keep their places: the
   selection filters wrap into at most two rows on the left (then scroll), and RGroup filter /
   Union / Auto-tag sit above Edit / Clear / Hide presets on the right (on a narrow
   champions panel they move below the filters, so the filters always have room). Buttons
-  hidden under **Help → Button settings** leave the panel; the others keep their order. The
+  hidden under **Settings (⚙) → Button settings** leave the panel; the others keep their order. The
   draft tree's shown buttons are always there and greyed out when they don't apply.
 - **Tile size:** the **Tile size** slider in the top bar sets the champion tile size
   (40–128 px), and group tiles scale with it. Double-click the slider to reset it. Tiles
@@ -812,7 +863,7 @@ any role.
 
 - **Middle-click** a pick in the graph or in a side panel to open the tag popup. Everything
   changed in one popup visit is a single undo step.
-- **Alt + 1 … 5** toggles Top / Jungle / Mid / Bot / Support on the selected pick.
+- **Alt + Shift + 1 … 5** toggles Top / Jungle / Mid / Bot / Support on the selected pick.
 - **Auto-tag** in the filter row tags new picks with the roles of the active Top / Jungle /
   Mid / ADC / Support filters.
 - **Role lock:** the representational group editor can lock a group to a set of roles, for
@@ -859,7 +910,7 @@ icon shows the champion's name.
 - Groups and empty picks keep their name instead.
 
 The data built into the app is from the patch it was released on. **View ▾ → Update
-counter data** (in the Help panel) downloads the current patch from OP.GG, which takes
+counter data** (in the Settings panel) downloads the current patch from OP.GG, which takes
 about a minute. Each download is kept as `config/counters/<patch>.json`, and the app uses
 the newest one. The update only reads OP.GG's public statistics over HTTPS; the app sends
 nothing about you or your drafts.
@@ -870,7 +921,7 @@ To refresh the built-in data before a release, run
 
 ## Themes
 
-The theme menu (◐, in the Help panel next to **View ▾**) lists **Dark**, **Light** and every theme found in
+The theme menu (◐, in the Settings panel next to **View ▾**) lists **Dark**, **Light** and every theme found in
 `config/themes/`. It re-reads the folder each time it opens, so new themes show up without a
 restart. The selected theme is saved in `config/settings.json` as `"theme": "<folder name>"`,
 and you can also set it there by hand.
@@ -976,7 +1027,7 @@ hours after their last activity. The server and its protocol are in `server/` an
 
 ## Fearless draft
 
-**Fearless** in the top bar or Ctrl+G opens the fearless
+**Fearless** in the top bar or Alt + G opens the fearless
 editor. While a series is active, an indicator in the bottom right corner (on the draft
 order strip, opposite the patch field) shows the game and the number of locked champions,
 e.g. `G3 · 14`; clicking it opens the editor too. The Fearless button, when shown, carries
@@ -1001,14 +1052,14 @@ the side that can't pick them any more), with `F1`…`F6` for the game they were
 *unreachable*. Their lines glow purple (or blue/red for soft fearless) and their icons turn
 purple. The tree panel header shows their count and four buttons:
 
-- **Hide unreachable** (Ctrl + Alt + H) hides the branches below each topmost unreachable
-  node, the way Ctrl + H hides a node's branches: that node stays, showing how many nodes
-  it hides, and **Show all** or Ctrl + H on it brings them back. Pressing it again shows
+- **Hide unreachable** (Alt + J) hides the branches below each topmost unreachable
+  node, the way Alt + H hides a node's branches: that node stays, showing how many nodes
+  it hides, and **Show all** or Alt + H on it brings them back. Pressing it again shows
   them all. Exports leave the hidden branches out while **Leave hidden branches out** is
   ticked.
 - **Edit unreachable** allows adding new branches below unreachable nodes (off by default).
-- **Remove unreachable** (Ctrl + Alt + U) deletes them. Ctrl+Z undoes it.
-- **Restore unreachable** (Ctrl + Shift + U) puts the last removed branches back in their
+- **Remove unreachable** (Alt + U) deletes them. Ctrl+Z undoes it.
+- **Restore unreachable** (Alt + Shift + U) puts the last removed branches back in their
   old places, even after other edits.
 
 Exports put the fearless bans into the legend: the tree image's legend band, the separate
@@ -1028,7 +1079,7 @@ with `recvrve`; the names themselves don't appear inside exports.
 
 Each export can cover the **whole tree** or the **selected subtree**. A subtree export also
 includes the single line that leads to the selected node. With branches hidden in the
-graph (Ctrl + H), **Leave hidden branches out** exports those nodes without what is below
+graph (Alt + H), **Leave hidden branches out** exports those nodes without what is below
 them (off by default: hiding doesn't change exports).
 
 - **Tree (PNG, SVG, XML)**

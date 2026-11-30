@@ -1,11 +1,11 @@
 //! Button settings: which panel buttons are shown.
 //!
-//! Every button listed here can be hidden from its panel under Help → Button settings.
+//! Every button listed here can be hidden from its panel under Settings (⚙) → Button settings.
 //! Hidden buttons leave the panel; shown again, they come back in their usual place. The
 //! user's choices are kept in `config/settings.json` as differences from the defaults, so
 //! a later change of defaults reaches everyone who never touched that button.
 //!
-//! Not listed (always shown): the fullscreen button, the tabs, Help, the panels' ▾ hide
+//! Not listed (always shown): the fullscreen button, the tabs, Help, Settings, the panels' ▾ hide
 //! buttons, and buttons in popups and in the follow and find bars.
 
 use std::collections::BTreeMap;

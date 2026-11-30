@@ -58,7 +58,7 @@ pub fn ChampionPool() -> Element {
     } else {
         100
     };
-    // Indices of the selection groups whose buttons are shown (Ctrl+1..9 count these).
+    // Indices of the selection groups whose buttons are shown (Alt+1..9 count these).
     let visible_filters: Vec<usize> = (0..sel_list.len())
         .filter(|&i| {
             !(settings.hide_selection_presets && selection::is_protected_name(&sel_list[i].name))

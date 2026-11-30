@@ -4,7 +4,7 @@
 //! search text (ignoring case). With "Include groups", a group node also matches when one
 //! of its champions does. Matches are in the graph's order (depth first, children in
 //! order). Branches left out of the graph (unreachable ones while they are hidden) never
-//! match; hidden branches (Ctrl+H) only with "Search in hidden branches".
+//! match; hidden branches (Alt+H) only with "Search in hidden branches".
 
 use rayon::prelude::*;
 use slotmap::SecondaryMap;

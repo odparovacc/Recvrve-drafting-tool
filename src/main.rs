@@ -36,6 +36,7 @@ mod groups;
 mod history;
 mod keys;
 mod layout;
+mod links;
 mod merge;
 mod merge_panel;
 mod node_preview;
@@ -52,6 +53,8 @@ mod theme_editor;
 mod tree;
 mod tree_view;
 mod ui;
+mod update;
+mod update_format;
 mod value_view;
 mod versus;
 mod windows;
@@ -236,8 +239,12 @@ fn main() {
             icon_bytes(c.key);
         }
     });
+    // The setup program of an update waits until this copy has ended.
+    update::hold_running_mutex();
     // Finds tabs left by a session that didn't close cleanly, and starts this one.
     autosave::start();
+    // Looks for a newer version in the background (installed copies only).
+    update::start(configio::UiSettings::load().update_mode);
     SELECTION_GROUPS.get_or_init(selection::load_startup);
     STARTUP_GROUPS.get_or_init(|| {
         let (catalog, error) = groups::load_startup();
@@ -269,7 +276,11 @@ fn main() {
             } => {
                 windows::route_close(*window_id);
             }
-            Event::LoopDestroyed => autosave::finish(),
+            Event::LoopDestroyed => {
+                autosave::finish();
+                // A downloaded update installs now (update.rs).
+                update::on_exit();
+            }
             _ => {}
         }
     });
@@ -706,8 +717,11 @@ fn App() -> Element {
     // encodes to that string, so any change to the tree replaces it with the fresh string.
     // Also holds the message explaining why the text doesn't load.
     let mut share_draft = use_signal(|| None::<(String, String, String)>);
+    // The Settings panel (shortcuts, button settings, view, theme; the ⚙ button or Ctrl+,).
     let mut help_open = use_signal(|| false);
-    // Keyboard shortcuts (see keys.rs) and the shortcut being recorded in the Help panel.
+    // The Help popup (getting started, and the link to the guide).
+    let mut guide_open = use_signal(|| false);
+    // Keyboard shortcuts (see keys.rs) and the shortcut being recorded in the Settings panel.
     let kb_loaded = use_hook(keys::Keybinds::load);
     let mut keybinds = use_signal(|| kb_loaded.0.clone());
     let mut recording = use_signal(|| None::<shortcuts_panel::RecordTarget>);
@@ -719,8 +733,11 @@ fn App() -> Element {
     use_effect(move || {
         if !help_open() {
             recording.set(None);
-        } else if !ui_settings.peek().help_seen {
-            // Opened once (click or shortcut): the Help button stops glowing for good.
+        }
+    });
+    use_effect(move || {
+        if guide_open() && !ui_settings.peek().help_seen {
+            // Opened once: the Help button stops glowing for good.
             ui_settings.write().help_seen = true;
             if let Err(e) = ui_settings.peek().save() {
                 eprintln!("could not save UI settings: {e}");
@@ -740,7 +757,7 @@ fn App() -> Element {
     let mut pruned = use_signal(|| None::<tree::Pruned>);
     // Branches taken out by "Remove conflicting", until they are restored.
     let mut pruned_conflicts = use_signal(|| None::<tree::Pruned>);
-    // Ctrl+Shift+W: the next champion or group clicked becomes the selected node's value.
+    // Set mode (Alt+W): the next champion or group clicked becomes the selected node's value.
     let mut set_mode = use_signal(|| false);
     let mut history = use_signal(History::default);
     // For each node, the child that was last on the selected path. Shift+X follows it when
@@ -798,6 +815,21 @@ fn App() -> Element {
     let mut versus_link = use_signal(String::new);
     // A room is being created (the request is out).
     let mut versus_busy = use_signal(|| false);
+    // Updates (update.rs): what the background thread last reported, and the window.
+    let mut update_status = use_signal(update::status);
+    let mut update_open = use_signal(|| false);
+    use_future(move || async move {
+        let mut seen = u64::MAX;
+        loop {
+            let now = update::generation();
+            if now != seen {
+                seen = now;
+                update_status.set(update::status());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        }
+    });
+    use_effect(move || update::set_mode(ui_settings.read().update_mode));
     // The slot chosen in sandbox mode (its step in the draft order): the next grid click
     // or drop goes there. None: grid clicks work as usual, below the selected node.
     let mut chosen_slot = use_signal(|| None::<usize>);
@@ -915,10 +947,10 @@ fn App() -> Element {
         }
     };
 
-    // Ctrl+D, Ctrl+Alt+D, Ctrl+Shift+D: copies a branch, then selects the copy of the
+    // Alt+N, Alt+L, Alt+Shift+L: copies a branch, then selects the copy of the
     // selected node.
     let mut duplicate = move |action: keys::Action| {
-        // Ctrl+D copies every selected node's branch; the copies become the selection.
+        // Alt+N copies every selected node's branch; the copies become the selection.
         if action == keys::Action::DuplicateBranch && !extra.peek().is_empty() {
             let nodes = selection();
             let before = snapshot();
@@ -1455,7 +1487,7 @@ fn App() -> Element {
             }
         });
     };
-    // Ctrl+H: hides or shows the selected node's branches. Not an edit: no undo step.
+    // Alt+H: hides or shows the selected node's branches. Not an edit: no undo step.
     let mut toggle_hidden = move || {
         let id = cursor();
         let collapsed = tree.peek().get(id).is_some_and(|n| n.is_collapsed());
@@ -1466,13 +1498,13 @@ fn App() -> Element {
             t.set_collapsed(n, !collapsed);
         }
     };
-    // Ctrl+Alt+H: shows every hidden branch.
+    // Alt+Shift+H: shows every hidden branch.
     let mut show_all_hidden = move || {
         if tree.peek().any_collapsed() {
             tree.write().expand_all();
         }
     };
-    // Ctrl+Alt+H: hides the branches below every topmost unreachable node, as Ctrl+H
+    // Alt+J: hides the branches below every topmost unreachable node, as Alt+H
     // does (the nodes themselves stay, showing how much is hidden), or shows them again
     // when they are all hidden already.
     let mut hide_unreachable = move || {
@@ -2183,7 +2215,7 @@ fn App() -> Element {
         cursor.set(parent);
     };
 
-    // Ctrl+M: marks the lines ending at the selected nodes, or, when the active node is on
+    // Alt+S: marks the lines ending at the selected nodes, or, when the active node is on
     // a marked line, unmarks them: a marked node loses its mark, a node starred only for a
     // marked line below it loses the marks below it.
     let mut toggle_mark = move || {
@@ -2356,7 +2388,7 @@ fn App() -> Element {
         }
     };
 
-    // Ctrl+W: sets the selected node to "No ban" / "Empty", keeping its subtree.
+    // Alt+O: sets the selected node to "No ban" / "Empty", keeping its subtree.
     let mut empty_current = move || {
         if !extra.peek().is_empty() {
             let nodes = selection();
@@ -3195,8 +3227,9 @@ fn App() -> Element {
                 }
                 Save | Copy | ToggleFilter(_) | ClearFilters | ToggleSetMode
                 | ToggleRGroupFilter | ToggleFullscreen | Help | CloseOverlays | NewTab
-                | NextTab | TabToNewWindow | RenameTab | Load | Merge | Export | ZoomIn
-                | ZoomOut | ZoomReset | PanUp | PanDown | PanLeft | PanRight => {}
+                | NextTab | PrevTab | CloseTab | Guide | TabToNewWindow | RenameTab | Load
+                | Merge | Export | ZoomIn | ZoomOut | ZoomReset | PanUp | PanDown | PanLeft
+                | PanRight => {}
                 _ => {
                     show_notice(format!(
                         "Follow mode doesn't change the tree. Leave it{} to edit.",
@@ -3248,6 +3281,16 @@ fn App() -> Element {
                 if let Some(n) = next {
                     switch_tab(n);
                 }
+            }
+            PrevTab => {
+                let prev = tabs::prev_tab(&tab_list.peek(), *active_tab.peek());
+                if let Some(n) = prev {
+                    switch_tab(n);
+                }
+            }
+            CloseTab => {
+                let id = *active_tab.peek();
+                request_close(id);
             }
             Follow => start_follow(),
             // Only in follow mode.
@@ -3426,6 +3469,7 @@ fn App() -> Element {
             ToggleSetMode => filter_intersect.toggle(),
             ToggleFullscreen => set_fullscreen(!fullscreen()),
             Help => help_open.toggle(),
+            Guide => guide_open.toggle(),
             CloseOverlays => {
                 // Esc while a tab's name is typed only stops that (keeping the old name).
                 if tab_renaming.peek().is_some() {
@@ -3434,6 +3478,7 @@ fn App() -> Element {
                 }
                 // Esc first closes whatever is open; with nothing open it leaves fullscreen.
                 let anything_open = help_open()
+                    || guide_open()
                     || find_open()
                     || set_mode()
                     || merge_open()
@@ -3462,6 +3507,7 @@ fn App() -> Element {
                 view_menu_open.set(false);
                 warning.set(None);
                 help_open.set(false);
+                guide_open.set(false);
                 find_open.set(false);
                 set_mode.set(false);
                 if !dialog_open() {
@@ -3705,6 +3751,11 @@ fn App() -> Element {
             }
         }),
         versus_create: use_callback(move |settings: versus::protocol::Settings| {
+            if let Some(v) = update::required_for_versus() {
+                show_notice(format!("Versus needs Recvrve {v} or newer: update first."));
+                update_open.set(true);
+                return;
+            }
             let origin = match versus::server_origin(&ui_settings.peek().versus_server) {
                 Ok(o) => o,
                 Err(e) => {
@@ -3739,6 +3790,11 @@ fn App() -> Element {
             });
         }),
         versus_join: use_callback(move |link: String| {
+            if let Some(v) = update::required_for_versus() {
+                show_notice(format!("Versus needs Recvrve {v} or newer: update first."));
+                update_open.set(true);
+                return;
+            }
             let origin = match versus::server_origin(&ui_settings.peek().versus_server) {
                 Ok(o) => o,
                 Err(e) => {
@@ -3841,6 +3897,17 @@ fn App() -> Element {
         request_close: use_callback(move |id: u64| request_close(id)),
         move_tab: use_callback(move |target: (u64, Option<u64>)| move_tab(target)),
         rename_tab: use_callback(move |target: (u64, Option<String>)| rename_tab(target)),
+        update_restart: use_callback(move |()| {
+            if versus.peek().as_ref().is_some_and(|s| s.live()) {
+                show_notice("Leave the versus room first.".into());
+                return;
+            }
+            update::restart_now();
+            update_open.set(false);
+            // Every window closes as with its close button (asking about unsaved tabs);
+            // the setup starts when the last one has.
+            windows::broadcast(0, || windows::Message::CloseRequested);
+        }),
         close_window: use_callback(move |_| close_window_now()),
         start_follow: use_callback(move |()| start_follow()),
         leave_follow: use_callback(move |()| leave_follow()),
@@ -3929,6 +3996,7 @@ fn App() -> Element {
         share_open,
         share_draft,
         help_open,
+        guide_open,
         keybinds,
         recording,
         kb_message,
@@ -3961,6 +4029,8 @@ fn App() -> Element {
         versus_open,
         versus_link,
         versus_busy,
+        update_status,
+        update_open,
         counter_data,
         counter_update,
         graph_center,
@@ -4018,6 +4088,8 @@ fn App() -> Element {
             }
             ui::overlays::Overlays {}
             ui::versus::VersusOverlays {}
+            ui::update::UpdateWindow {}
+            ui::help::HelpWindow {}
         }
     }
 }

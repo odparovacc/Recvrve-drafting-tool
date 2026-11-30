@@ -67,8 +67,11 @@ pub enum Action {
     /// Sandbox mode on or off (see the README).
     ToggleSandbox,
     ToggleFullscreen,
-    /// Open or close the Help panel.
+    /// Open or close the Settings panel (the ⚙ button). Its id stays "help", as saved
+    /// shortcut files have it.
     Help,
+    /// Open or close the Help popup (getting started, the guide).
+    Guide,
     /// Hide or show the selected node's branches.
     ToggleHidden,
     /// Show every hidden branch.
@@ -87,8 +90,11 @@ pub enum Action {
     Find,
     /// Open a new tab with an empty tree.
     NewTab,
-    /// Show the next tab.
+    /// Show the next / previous tab.
     NextTab,
+    PrevTab,
+    /// Close the active tab (asking first if it has unsaved changes).
+    CloseTab,
     TabToNewWindow,
     /// Type a new name for the active tab.
     RenameTab,
@@ -154,6 +160,8 @@ impl Action {
             FollowBack,
             NewTab,
             NextTab,
+            PrevTab,
+            CloseTab,
             TabToNewWindow,
             RenameTab,
             Load,
@@ -170,7 +178,7 @@ impl Action {
         all.extend((0..9).map(ToggleFilter));
         all.extend([ClearFilters, ToggleSetMode, ToggleRGroupFilter]);
         all.extend((0..5).map(ToggleRole));
-        all.extend([Fearless, ToggleFullscreen, Help]);
+        all.extend([Fearless, ToggleFullscreen, Guide, Help]);
         all
     }
 
@@ -206,6 +214,7 @@ impl Action {
             ToggleSandbox => "sandbox".into(),
             ToggleFullscreen => "fullscreen".into(),
             Help => "help".into(),
+            Guide => "guide".into(),
             ToggleHidden => "hide-branches".into(),
             ShowAllHidden => "show-all-branches".into(),
             HideUnreachable => "hide-unreachable".into(),
@@ -217,6 +226,8 @@ impl Action {
             Find => "find".into(),
             NewTab => "new-tab".into(),
             NextTab => "next-tab".into(),
+            PrevTab => "prev-tab".into(),
+            CloseTab => "close-tab".into(),
             TabToNewWindow => "tab-new-window".into(),
             RenameTab => "rename-tab".into(),
             Load => "load".into(),
@@ -242,7 +253,7 @@ impl Action {
         Action::all().into_iter().find(|a| a.id() == id)
     }
 
-    /// What the action does, for the Help panel.
+    /// What the action does, for the Settings panel.
     pub fn description(self) -> String {
         use Action::*;
         match self {
@@ -285,7 +296,8 @@ impl Action {
             ToggleFullscreen => {
                 "Fullscreen: only champions, groups and the graph (Esc leaves it)".into()
             }
-            Help => "Open or close Help (shortcuts, button settings, view and theme)".into(),
+            Help => "Open or close Settings (shortcuts, button settings, view and theme)".into(),
+            Guide => "Open or close Help (getting started, the full guide)".into(),
             ToggleHidden => "Hide or show the selected node's branches".into(),
             ShowAllHidden => "Show all hidden branches".into(),
             HideUnreachable => {
@@ -303,6 +315,8 @@ impl Action {
             Find => "Find in the tree (Enter / Shift + Enter: next / previous)".into(),
             NewTab => "Open a new tab".into(),
             NextTab => "Show the next tab".into(),
+            PrevTab => "Show the previous tab".into(),
+            CloseTab => "Close the active tab".into(),
             TabToNewWindow => "Move the active tab to a new window".into(),
             RenameTab => "Rename the active tab".into(),
             Load => "Load a save file".into(),
@@ -325,8 +339,8 @@ impl Action {
     pub fn defaults(self) -> Vec<Combo> {
         use Action::*;
         let combos: Vec<String> = match self {
-            EmptyNode => vec!["Ctrl+Shift+W".into()],
-            SetValue => vec!["Ctrl+W".into()],
+            EmptyNode => vec!["Alt+O".into()],
+            SetValue => vec!["Alt+W".into()],
             Save => vec!["Ctrl+S".into()],
             Undo => vec!["Ctrl+Z".into()],
             Redo => vec!["Ctrl+Y".into(), "Ctrl+Shift+Z".into()],
@@ -335,40 +349,43 @@ impl Action {
             Paste => vec!["Ctrl+V".into()],
             MoveEarlier => vec!["Ctrl+ArrowLeft".into()],
             MoveLater => vec!["Ctrl+ArrowRight".into()],
-            Mark => vec!["Ctrl+M".into()],
+            Mark => vec!["Alt+S".into()],
             Parent => vec!["Shift+Z".into()],
             Down => vec!["Shift+X".into()],
-            NextBranch => vec!["Ctrl+B".into()],
-            PrevBranch => vec!["Shift+B".into()],
+            NextBranch => vec!["Alt+B".into()],
+            PrevBranch => vec!["Alt+Shift+B".into()],
             DeleteNode => vec!["Delete".into()],
-            ToggleFilter(i) => vec![format!("Ctrl+{}", i + 1)],
-            ClearFilters => vec!["Ctrl+0".into()],
-            ToggleSetMode => vec!["Ctrl+Q".into()],
-            ToggleRGroupFilter => vec!["Ctrl+E".into()],
-            ToggleRole(i) => vec![format!("Alt+{}", i + 1)],
-            Fearless => vec!["Ctrl+G".into()],
-            DuplicateBranch => vec!["Ctrl+D".into()],
-            DuplicateLine => vec!["Ctrl+Alt+D".into()],
-            DuplicateLineAndBranch => vec!["Ctrl+Shift+D".into()],
+            ToggleFilter(i) => vec![format!("Alt+{}", i + 1)],
+            ClearFilters => vec!["Alt+0".into()],
+            ToggleSetMode => vec!["Alt+I".into()],
+            ToggleRGroupFilter => vec!["Alt+R".into()],
+            ToggleRole(i) => vec![format!("Alt+Shift+{}", i + 1)],
+            Fearless => vec!["Alt+G".into()],
+            DuplicateBranch => vec!["Alt+N".into()],
+            DuplicateLine => vec!["Alt+L".into()],
+            DuplicateLineAndBranch => vec!["Alt+Shift+L".into()],
             ToggleSandbox => vec!["Ctrl+Shift+Backslash".into()],
             ToggleFullscreen => vec!["F11".into()],
-            Help => vec!["F1".into()],
-            ToggleHidden => vec!["Ctrl+H".into()],
-            ShowAllHidden => vec!["Ctrl+Shift+H".into()],
-            HideUnreachable => vec!["Ctrl+Alt+H".into()],
-            RemoveUnreachable => vec!["Ctrl+Alt+U".into()],
-            RestoreUnreachable => vec!["Ctrl+Shift+U".into()],
-            RemoveConflicting => vec!["Ctrl+Alt+C".into()],
-            RestoreConflicting => vec!["Ctrl+Shift+C".into()],
-            Reset => vec!["Ctrl+R".into()],
+            Help => vec!["Ctrl+Comma".into()],
+            Guide => vec!["F1".into()],
+            ToggleHidden => vec!["Alt+H".into()],
+            ShowAllHidden => vec!["Alt+Shift+H".into()],
+            HideUnreachable => vec!["Alt+J".into()],
+            RemoveUnreachable => vec!["Alt+U".into()],
+            RestoreUnreachable => vec!["Alt+Shift+U".into()],
+            RemoveConflicting => vec!["Alt+C".into()],
+            RestoreConflicting => vec!["Alt+Shift+C".into()],
+            Reset => vec!["Alt+Shift+R".into()],
             Find => vec!["Ctrl+F".into()],
             NewTab => vec!["Ctrl+T".into()],
-            NextTab => vec!["Alt+Backquote".into()],
+            NextTab => vec!["Ctrl+Tab".into(), "Alt+Backquote".into()],
+            PrevTab => vec!["Ctrl+Shift+Tab".into()],
+            CloseTab => vec!["Ctrl+W".into()],
             TabToNewWindow => vec!["Ctrl+Shift+N".into()],
             RenameTab => vec!["F2".into()],
-            Load => vec!["Ctrl+L".into()],
-            Merge => vec!["Ctrl+Shift+M".into()],
-            Export => vec!["Ctrl+Shift+E".into()],
+            Load => vec!["Ctrl+O".into()],
+            Merge => vec!["Alt+M".into()],
+            Export => vec!["Alt+X".into()],
             // "+" takes Shift on most keyboards, so Ctrl + = works too, and the numpad.
             ZoomIn => vec![
                 "Ctrl+Equal".into(),
@@ -380,8 +397,7 @@ impl Action {
                 "Ctrl+Shift+Minus".into(),
                 "Ctrl+NumpadSubtract".into(),
             ],
-            // Ctrl + 0 turns the selection filters off.
-            ZoomReset => vec!["Ctrl+Shift+0".into()],
+            ZoomReset => vec!["Ctrl+0".into()],
             PanUp => vec!["ArrowUp".into()],
             PanDown => vec!["ArrowDown".into()],
             PanLeft => vec!["ArrowLeft".into()],
@@ -720,6 +736,67 @@ impl Default for Keybinds {
     }
 }
 
+/// The old default of an action whose shipped binding changed (most moved off keys that
+/// mean something else in browsers, and off Ctrl + Alt, which is AltGr on many keyboards).
+fn retired_default(action: Action) -> Option<Vec<String>> {
+    use Action::*;
+    let old: Vec<String> = match action {
+        SetValue => vec!["Ctrl+W".into()],
+        EmptyNode => vec!["Ctrl+Shift+W".into()],
+        Mark => vec!["Ctrl+M".into()],
+        NextBranch => vec!["Ctrl+B".into()],
+        PrevBranch => vec!["Shift+B".into()],
+        ToggleFilter(i) => vec![format!("Ctrl+{}", i + 1)],
+        ClearFilters => vec!["Ctrl+0".into()],
+        ToggleSetMode => vec!["Ctrl+Q".into()],
+        ToggleRGroupFilter => vec!["Ctrl+E".into()],
+        ToggleRole(i) => vec![format!("Alt+{}", i + 1)],
+        Fearless => vec!["Ctrl+G".into()],
+        DuplicateBranch => vec!["Ctrl+D".into()],
+        DuplicateLine => vec!["Ctrl+Alt+D".into()],
+        DuplicateLineAndBranch => vec!["Ctrl+Shift+D".into()],
+        Help => vec!["F1".into()],
+        ToggleHidden => vec!["Ctrl+H".into()],
+        ShowAllHidden => vec!["Ctrl+Shift+H".into()],
+        HideUnreachable => vec!["Ctrl+Alt+H".into()],
+        RemoveUnreachable => vec!["Ctrl+Alt+U".into()],
+        RestoreUnreachable => vec!["Ctrl+Shift+U".into()],
+        RemoveConflicting => vec!["Ctrl+Alt+C".into()],
+        RestoreConflicting => vec!["Ctrl+Shift+C".into()],
+        Reset => vec!["Ctrl+R".into()],
+        NextTab => vec!["Alt+Backquote".into()],
+        Load => vec!["Ctrl+L".into()],
+        Merge => vec!["Ctrl+Shift+M".into()],
+        Export => vec!["Ctrl+Shift+E".into()],
+        ZoomReset => vec!["Ctrl+Shift+0".into()],
+        _ => return None,
+    };
+    Some(old)
+}
+
+/// The new default for a saved binding that is exactly the old one (see
+/// [`retired_default`]); `None` to keep the saved binding.
+fn renewed_default(action: Action, saved: &serde_json::Value) -> Option<serde_json::Value> {
+    let old = retired_default(action)?;
+    let saved: Vec<&str> = match saved {
+        serde_json::Value::Array(items) => {
+            items.iter().map(|i| i.as_str()).collect::<Option<_>>()?
+        }
+        serde_json::Value::String(s) => vec![s.as_str()],
+        _ => return None,
+    };
+    if saved != old {
+        return None;
+    }
+    Some(serde_json::Value::Array(
+        action
+            .defaults()
+            .iter()
+            .map(|c| c.to_string().into())
+            .collect(),
+    ))
+}
+
 #[derive(Serialize, Deserialize)]
 struct KeybindsFile {
     /// Modifiers for adding a branch without moving, such as `Shift`.
@@ -842,6 +919,9 @@ impl Keybinds {
         let order = Action::all();
         entries.sort_by_key(|(a, _)| order.iter().position(|o| o == a));
         for (action, value) in entries {
+            // A binding still at a default that has since changed gets the new default.
+            let renewed = renewed_default(action, value);
+            let value = renewed.as_ref().unwrap_or(value);
             let mut list = Vec::new();
             let items: Vec<&serde_json::Value> = match value {
                 serde_json::Value::Array(items) => items.iter().collect(),
@@ -983,7 +1063,7 @@ impl Keybinds {
         serde_json::Value::Object(table).to_string()
     }
 
-    /// Rows for the Help panel: combos (for people) and what they do. The selection filter
+    /// Rows for the Settings panel: combos (for people) and what they do. The selection filter
     /// and role tag rows are shown as one row each while they follow one pattern, such as
     /// Ctrl + 1 ... 9.
     pub fn help_rows(&self) -> Vec<(Vec<String>, String)> {
@@ -1365,23 +1445,65 @@ mod tests {
                 assert!(seen.insert(combo.clone()), "{combo} twice");
             }
         }
-        assert_eq!(Action::all().len(), 65);
+        assert_eq!(Action::all().len(), 68);
         assert_eq!(
             binds.action_for(&c("Ctrl+Shift+Backslash")),
             Some(Action::ToggleSandbox)
         );
         assert_eq!(c("Ctrl+Shift+Backslash").display(), "Ctrl + Shift + \\");
-        assert_eq!(binds.action_for(&c("Ctrl+L")), Some(Action::Load));
+        assert_eq!(binds.action_for(&c("Ctrl+O")), Some(Action::Load));
         assert_eq!(binds.action_for(&c("Ctrl+Shift+L")), Some(Action::Follow));
-        assert_eq!(binds.action_for(&c("Ctrl+Shift+M")), Some(Action::Merge));
-        assert_eq!(binds.action_for(&c("Ctrl+Shift+E")), Some(Action::Export));
+        assert_eq!(binds.action_for(&c("Alt+M")), Some(Action::Merge));
+        assert_eq!(binds.action_for(&c("Alt+X")), Some(Action::Export));
+        // No default uses Ctrl + Alt: that is AltGr on many keyboards, which types.
+        for action in Action::all() {
+            for combo in binds.get(action) {
+                assert!(
+                    !(combo.ctrl && combo.alt),
+                    "{} uses Ctrl + Alt",
+                    action.id()
+                );
+            }
+        }
+        // Keys browsers use for something else are left alone.
+        for free in [
+            "Ctrl+R",
+            "Ctrl+L",
+            "Ctrl+D",
+            "Ctrl+H",
+            "Ctrl+E",
+            "Ctrl+G",
+            "Ctrl+B",
+            "Ctrl+Q",
+            "Ctrl+1",
+            "Ctrl+Shift+C",
+            "Ctrl+Shift+U",
+            "Ctrl+Shift+D",
+            "Ctrl+Shift+E",
+            "Ctrl+Shift+M",
+            "Alt+D",
+            "Alt+F",
+            "Alt+E",
+        ] {
+            assert_eq!(binds.action_for(&c(free)), None, "{free}");
+        }
+        // And keys that mean the same thing there do it here.
+        for (combo, action) in [
+            ("Ctrl+W", Action::CloseTab),
+            ("Ctrl+Tab", Action::NextTab),
+            ("Ctrl+Shift+Tab", Action::PrevTab),
+            ("Ctrl+0", Action::ZoomReset),
+            ("Ctrl+Comma", Action::Help),
+            ("F1", Action::Guide),
+        ] {
+            assert_eq!(binds.action_for(&c(combo)), Some(action), "{combo}");
+        }
         for (combo, action) in [
             ("Ctrl+Equal", Action::ZoomIn),
             ("Ctrl+Shift+Equal", Action::ZoomIn),
             ("Ctrl+NumpadAdd", Action::ZoomIn),
             ("Ctrl+Minus", Action::ZoomOut),
             ("Ctrl+NumpadSubtract", Action::ZoomOut),
-            ("Ctrl+Shift+0", Action::ZoomReset),
             ("ArrowUp", Action::PanUp),
             ("ArrowLeft", Action::PanLeft),
         ] {
@@ -1391,14 +1513,11 @@ mod tests {
             binds.action_for(&c("Ctrl+Shift+N")),
             Some(Action::TabToNewWindow)
         );
-        assert_eq!(binds.action_for(&c("F1")), Some(Action::Help));
         assert_eq!(binds.action_for(&c("F2")), Some(Action::RenameTab));
-        // Ctrl+W sets the value, Ctrl+Shift+W empties.
-        assert_eq!(binds.action_for(&c("Ctrl+W")), Some(Action::SetValue));
-        assert_eq!(
-            binds.action_for(&c("Ctrl+Shift+W")),
-            Some(Action::EmptyNode)
-        );
+        // Alt+W sets the value, Alt+O empties; Ctrl+W (the browser's close tab) is free.
+        assert_eq!(binds.action_for(&c("Alt+W")), Some(Action::SetValue));
+        assert_eq!(binds.action_for(&c("Alt+O")), Some(Action::EmptyNode));
+        assert_eq!(binds.action_for(&c("Ctrl+Shift+W")), None);
         assert_eq!(binds.action_for(&c("Escape")), Some(Action::CloseOverlays));
     }
 
@@ -1430,12 +1549,12 @@ mod tests {
     #[test]
     fn assigning_takes_a_combo_from_its_old_action() {
         let mut binds = Keybinds::default();
-        // Replace Save's Ctrl+S with Ctrl+B, which Next node had.
+        // Replace Save's Ctrl+S with Alt+B, which Next node had.
         assert_eq!(
-            binds.assign(Action::Save, Some(0), c("Ctrl+B")),
+            binds.assign(Action::Save, Some(0), c("Alt+B")),
             Ok(Some(Action::NextBranch))
         );
-        assert_eq!(binds.get(Action::Save), [c("Ctrl+B")]);
+        assert_eq!(binds.get(Action::Save), [c("Alt+B")]);
         assert!(binds.get(Action::NextBranch).is_empty());
         assert_eq!(binds.action_for(&c("Ctrl+S")), None);
         // Assigning a combo the action already has in another slot just drops the slot.
@@ -1443,7 +1562,7 @@ mod tests {
         assert_eq!(binds.get(Action::Redo), [c("Ctrl+Y")]);
         // Reset gives the combos back, taking them from where they went.
         assert_eq!(binds.reset(Action::NextBranch), vec![Action::Save]);
-        assert_eq!(binds.get(Action::NextBranch), [c("Ctrl+B")]);
+        assert_eq!(binds.get(Action::NextBranch), [c("Alt+B")]);
         assert!(binds.get(Action::Save).is_empty());
         assert!(!binds.is_default(Action::Save));
         binds.reset(Action::Save);
@@ -1484,7 +1603,7 @@ mod tests {
         assert!(binds.get(Action::Undo).is_empty());
         assert_eq!(binds.get(Action::SetValue), [c("Ctrl+Z")]);
         // Missing actions get their defaults.
-        assert_eq!(binds.get(Action::Fearless), [c("Ctrl+G")]);
+        assert_eq!(binds.get(Action::Fearless), [c("Alt+G")]);
         assert_eq!(problems.len(), 6, "{problems:?}");
         assert!(Keybinds::parse("not json").is_err());
         assert_eq!(
@@ -1494,11 +1613,42 @@ mod tests {
     }
 
     #[test]
+    fn saved_old_defaults_move_to_the_new_ones() {
+        let (binds, problems) = Keybinds::parse(
+            r#"{"bindings": {"set-value": ["Ctrl+W"], "empty": "Ctrl+Shift+W", "save": ["Ctrl+S"]}}"#,
+        )
+        .unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(binds.get(Action::SetValue), [c("Alt+W")]);
+        assert_eq!(binds.get(Action::EmptyNode), [c("Alt+O")]);
+        // A whole file saved with the old defaults: every binding moves, nothing clashes.
+        let old: serde_json::Map<String, serde_json::Value> = Action::all()
+            .into_iter()
+            .map(|a| {
+                let combos = retired_default(a)
+                    .unwrap_or_else(|| a.defaults().iter().map(|c| c.to_string()).collect());
+                (a.id(), combos.into())
+            })
+            .collect();
+        let text = serde_json::json!({ "bindings": old }).to_string();
+        let (binds, problems) = Keybinds::parse(&text).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(binds, Keybinds::default());
+        // A binding someone chose stays.
+        let (binds, _) =
+            Keybinds::parse(r#"{"bindings": {"set-value": ["Ctrl+Shift+V", "Ctrl+W"]}}"#).unwrap();
+        assert_eq!(
+            binds.get(Action::SetValue),
+            [c("Ctrl+Shift+V"), c("Ctrl+W")]
+        );
+    }
+
+    #[test]
     fn missing_defaults_never_clash() {
-        // Next node takes Ctrl+W, so Set value (missing from the file) can't have it.
-        let (binds, problems) = Keybinds::parse(r#"{"bindings": {"next": ["Ctrl+W"]}}"#).unwrap();
+        // Next node takes Alt+W, so Set value (missing from the file) can't have it.
+        let (binds, problems) = Keybinds::parse(r#"{"bindings": {"next": ["Alt+W"]}}"#).unwrap();
         assert!(problems.is_empty());
-        assert_eq!(binds.get(Action::NextBranch), [c("Ctrl+W")]);
+        assert_eq!(binds.get(Action::NextBranch), [c("Alt+W")]);
         assert!(binds.get(Action::SetValue).is_empty());
     }
 
@@ -1511,9 +1661,12 @@ mod tests {
         };
         assert_eq!(
             find(&rows, "first nine").unwrap().0,
-            vec!["Ctrl + 1 … 9".to_string()]
+            vec!["Alt + 1 … 9".to_string()]
         );
-        assert_eq!(find(&rows, "Support tag").unwrap().0, vec!["Alt + 1 … 5"]);
+        assert_eq!(
+            find(&rows, "Support tag").unwrap().0,
+            vec!["Alt + Shift + 1 … 5"]
+        );
         assert_eq!(
             find(&rows, "Redo").unwrap().0,
             vec!["Ctrl + Y", "Ctrl + Shift + Z"]

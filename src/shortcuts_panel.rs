@@ -1,4 +1,4 @@
-//! The Help panel: lists the shortcuts and lets the user change them, chooses which panel
+//! The Settings panel: lists the shortcuts and lets the user change them, chooses which panel
 //! buttons are shown (Button settings), and holds the View and theme menus.
 //!
 //! Recording works through the keyboard listener in `keys.rs`: while `recording` is set,
@@ -11,15 +11,142 @@ use crate::buttons::{self, Button, Section};
 use crate::configio::UiSettings;
 use crate::keys::{self, Action, Keybinds};
 
+/// The search box: finds the typed text in what the panel shows (the shortcuts, the
+/// editor or Button settings; an open View or theme menu instead, while one is open) and
+/// marks every match with a box drawn over it, the current one brighter. The boxes live in
+/// a layer of their own on the page body, outside what the app renders, so the app's own
+/// updates of the panel are untouched; they follow scrolling, resizing and changes to the
+/// panel. It reports `[current, count]` (current from 1; 0 without matches).
+const SEARCH_JS: &str = r#"
+(() => {
+    if (window.__recvrveSettingsSearch) window.__recvrveSettingsSearch.clear();
+    let term = '', index = 0, ranges = [], observer = null, observed = null, pending = false;
+    let layer = null;
+    const panel = () => document.querySelector('.modal.help');
+    // An open menu is what's being looked at; otherwise the whole panel.
+    const scope = () => {
+        const p = panel();
+        return p && (p.querySelector('.menu') || p);
+    };
+    const report = () => dioxus.send([ranges.length ? index + 1 : 0, ranges.length]);
+    function collect() {
+        ranges = [];
+        const r = scope();
+        if (!r || !term) return;
+        const needle = term.toLowerCase();
+        const walker = document.createTreeWalker(r, NodeFilter.SHOW_TEXT, {
+            acceptNode(n) {
+                const p = n.parentElement;
+                if (!p || p.closest('.settings-search')) return NodeFilter.FILTER_REJECT;
+                return p.getClientRects().length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+            }
+        });
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const text = n.data.toLowerCase();
+            for (let i = text.indexOf(needle); i !== -1; i = text.indexOf(needle, i + needle.length)) {
+                const range = document.createRange();
+                range.setStart(n, i);
+                range.setEnd(n, i + needle.length);
+                ranges.push(range);
+            }
+        }
+    }
+    // The part of the window where a match can be seen: inside every scrolling box it is in.
+    function clipOf(el) {
+        let c = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+        for (let e = el; e && e !== document.body; e = e.parentElement) {
+            const st = getComputedStyle(e);
+            if (/(auto|scroll|hidden)/.test(st.overflow + st.overflowX + st.overflowY)) {
+                const b = e.getBoundingClientRect();
+                c = { left: Math.max(c.left, b.left), top: Math.max(c.top, b.top),
+                      right: Math.min(c.right, b.right), bottom: Math.min(c.bottom, b.bottom) };
+            }
+        }
+        return c;
+    }
+    function draw() {
+        if (!layer || !layer.isConnected) {
+            layer = document.createElement('div');
+            layer.className = 'settings-search-layer';
+            document.body.appendChild(layer);
+        }
+        layer.textContent = '';
+        ranges.forEach((range, i) => {
+            const el = range.startContainer.parentElement;
+            if (!el || !el.isConnected) return;
+            const clip = clipOf(el);
+            for (const r of range.getClientRects()) {
+                const left = Math.max(r.left, clip.left), right = Math.min(r.right, clip.right);
+                const top = Math.max(r.top, clip.top), bottom = Math.min(r.bottom, clip.bottom);
+                if (right <= left || bottom <= top) continue;
+                const box = document.createElement('div');
+                box.className = i === index ? 'settings-search-mark current' : 'settings-search-mark';
+                box.style.cssText = `left:${left - 1}px;top:${top}px;width:${right - left + 2}px;height:${bottom - top}px`;
+                layer.appendChild(box);
+            }
+        });
+    }
+    function paint(scroll) {
+        if (index >= ranges.length) index = 0;
+        if (scroll && ranges.length) {
+            const el = ranges[index].startContainer.parentElement;
+            if (el) el.scrollIntoView({ block: 'nearest' });
+        }
+        draw();
+        report();
+    }
+    function redraw() {
+        if (!term || pending) return;
+        pending = true;
+        requestAnimationFrame(() => { pending = false; draw(); });
+    }
+    function again() {
+        if (!term || pending) return;
+        pending = true;
+        requestAnimationFrame(() => { pending = false; collect(); paint(false); });
+    }
+    function watch() {
+        const r = panel();
+        if (r === observed) return;
+        if (observer) observer.disconnect();
+        observed = r;
+        if (!r) return;
+        observer = new MutationObserver(again);
+        observer.observe(r, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style'] });
+    }
+    window.addEventListener('scroll', redraw, true);
+    window.addEventListener('resize', redraw);
+    window.__recvrveSettingsSearch = {
+        set(t) { term = t.trim(); index = 0; watch(); collect(); paint(true); },
+        step(d) { if (!ranges.length) return; index = (index + d + ranges.length) % ranges.length; paint(true); },
+        clear() {
+            term = ''; ranges = [];
+            if (observer) observer.disconnect();
+            observer = null; observed = null;
+            window.removeEventListener('scroll', redraw, true);
+            window.removeEventListener('resize', redraw);
+            if (layer) layer.remove();
+            layer = null;
+        },
+    };
+})();
+"#;
+
+fn search_call(code: String) {
+    document::eval(&format!(
+        "window.__recvrveSettingsSearch && window.__recvrveSettingsSearch.{code};"
+    ));
+}
+
 /// The action being recorded and the slot the new combo replaces (`None` adds one).
 pub type RecordTarget = (Action, Option<usize>);
 
 /// Mouse actions and the fixed Esc key, shown above the keyboard shortcuts.
-/// What a branch click does, for the Help panel and the editor.
+/// What a branch click does, for the Settings panel and the editor.
 const BRANCH_HELP: &str =
     "Add a champion or group as a branch without moving; on release, select the last one clicked";
 
-/// What a copy click does, for the Help panel and the editor.
+/// What a copy click does, for the Settings panel and the editor.
 const COPY_HELP: &str = "Copy the selected node and everything below it with the clicked champion or group in its place (into the sibling that already has it)";
 
 const FIXED_HELP: [(&str, &str); 6] = [
@@ -58,7 +185,7 @@ pub fn moved_message(binds: &Keybinds, combo: &keys::Combo, from: Action) -> Str
     )
 }
 
-/// What the Help panel shows.
+/// What the Settings panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Shortcuts,
@@ -79,6 +206,23 @@ pub fn ShortcutsPanel(
     on_close: EventHandler<()>,
 ) -> Element {
     let mut mode = use_signal(|| Mode::Shortcuts);
+    // The search box (see SEARCH_JS) and what it found: the current match and the count.
+    let mut search = use_signal(String::new);
+    let mut found = use_signal(|| (0usize, 0usize));
+    use_future(move || async move {
+        let mut js = document::eval(SEARCH_JS);
+        while let Ok([current, count]) = js.recv::<[usize; 2]>().await {
+            found.set((current, count));
+        }
+    });
+    use_drop(|| search_call("clear()".into()));
+    // Search again when the text or the panel's view changes.
+    use_effect(move || {
+        let term = search();
+        let _ = mode();
+        let json = serde_json::to_string(&term).unwrap_or_default();
+        search_call(format!("set({json})"));
+    });
     let editing = move || mode() == Mode::Customize;
     let binds = keybinds.read();
     let rec = recording();
@@ -366,6 +510,33 @@ pub fn ShortcutsPanel(
                         if mode() == Mode::Buttons { "Done" } else { "Button settings" }
                     }
                     {menus}
+                    div { class: "settings-search",
+                        input {
+                            r#type: "search",
+                            placeholder: "Search settings",
+                            "aria-label": "Search settings",
+                            spellcheck: "false",
+                            value: "{search}",
+                            oninput: move |e| search.set(e.value()),
+                            onkeydown: move |e: KeyboardEvent| {
+                                if e.key() == Key::Enter {
+                                    e.prevent_default();
+                                    let back = e.modifiers().contains(Modifiers::SHIFT);
+                                    search_call(format!("step({})", if back { -1 } else { 1 }));
+                                }
+                            },
+                        }
+                        if !search.read().trim().is_empty() {
+                            span {
+                                class: "settings-search-count",
+                                title: "Enter: next match, Shift + Enter: previous",
+                                match found() {
+                                    (_, 0) => "No matches".to_string(),
+                                    (current, count) => format!("{current} of {count}"),
+                                }
+                            }
+                        }
+                    }
                 }
                 div { class: "help-body", {body} }
                 if editing() {

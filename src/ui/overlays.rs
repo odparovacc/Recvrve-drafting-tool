@@ -205,6 +205,7 @@ pub fn Overlays() -> Element {
                                         "{label}"
                                     }
                                 }
+                                super::update::UpdateSettings {}
                             }
                         }
                     }

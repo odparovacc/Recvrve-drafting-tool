@@ -16,6 +16,15 @@
 ;   missing, downloading Microsoft's small bootstrapper;
 ; - plays some music while the wizard is open, with a Mute button;
 ; - an uninstaller in Settings > Apps. Uninstalling leaves the user's saves and settings.
+;
+; Recvrve installs for the current user only (%LOCALAPPDATA%\Programs\Recvrve), without
+; administrator rights, so the app can update itself silently: it downloads a newer setup
+; and runs it as it ends (see src/update.rs), with
+;   /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE [/RELAUNCH]
+; /UPDATE waits for the app to have ended; /RELAUNCH starts the new version afterwards.
+; A copy installed by an older setup for all users (in Program Files) is removed first,
+; which Windows asks permission for once. An older setup than the installed version stops
+; (unless run with /ALLOWDOWNGRADE).
 
 #ifndef AppVersion
   #define AppVersion "0.2.1"
@@ -39,8 +48,9 @@ VersionInfoDescription={#AppTitle} Setup
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableWelcomePage=no
-DisableDirPage=no
-DisableProgramGroupPage=no
+; Asked on the first install only; updates keep the folder and Start menu folder.
+DisableDirPage=auto
+DisableProgramGroupPage=auto
 LicenseFile=license.txt
 OutputDir=..\target\installer
 OutputBaseFilename={#AppName}-{#AppVersion}-beta-setup
@@ -59,7 +69,8 @@ Compression=lzma2/max
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-PrivilegesRequired=admin
+; For the current user: no administrator rights, so updates need no permission prompt.
+PrivilegesRequired=lowest
 ChangesAssociations=yes
 MinVersion=10.0
 
@@ -89,6 +100,12 @@ Source: "assets\setup-music.mp3"; Flags: dontcopy
 Source: "assets\spoon-110.bmp"; Flags: dontcopy
 Source: "assets\spoon-220.bmp"; Flags: dontcopy
 
+; Updates replace these folders whole, so files a release dropped (an old portrait) go.
+; The user's own config lives in %APPDATA%\Recvrve, not here.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\champion_icons"
+Type: filesandordirs; Name: "{app}\config"
+
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
@@ -114,6 +131,8 @@ Root: HKA; Subkey: "Software\Classes\recvrve\shell\open\command"; ValueType: str
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; An update the app started with Restart now: open the new version.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: RelaunchAfterUpdate
 
 [Code]
 const
@@ -123,8 +142,14 @@ const
   WebView2File = 'MicrosoftEdgeWebview2Setup.exe';
   // Music volume, 0 to 1000.
   MusicVolume = 250;
+  // Held by the running app (src/update.rs).
+  RunningMutex = 'RecvrveRunning';
+  // Where Windows lists the installed copy (the AppId above, with "_is1").
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{A638155A-DD92-417C-A88A-B0CAB86A03EF}_is1';
 
 var
+  // Recvrve is already installed for this user: an update.
+  Upgrade: Boolean;
   MusicOpen: Boolean;
   MusicMuted: Boolean;
   MuteButton: TNewButton;
@@ -276,4 +301,127 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and not WebView2Installed then
     InstallWebView2;
+end;
+
+function HasParam(const Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Name) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+function RelaunchAfterUpdate: Boolean;
+begin
+  Result := HasParam('/RELAUNCH');
+end;
+
+function InitializeSetup: Boolean;
+var
+  Installed: String;
+  Have, Ours: Int64;
+begin
+  Result := True;
+  Upgrade := RegQueryStringValue(HKCU, UninstallKey, 'DisplayVersion', Installed);
+  if Upgrade and StrToVersion(Installed, Have) and StrToVersion('{#AppVersion}', Ours)
+    and (ComparePackedVersion(Have, Ours) > 0) and not HasParam('/ALLOWDOWNGRADE') then
+  begin
+    SuppressibleMsgBox('Recvrve ' + Installed + ' is installed, which is newer than this setup ({#AppVersion}). '
+      + 'Nothing was changed.', mbInformation, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+
+// An update skips the welcome and license pages (and, see [Setup], the folder pages).
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := Upgrade and ((PageID = wpWelcome) or (PageID = wpLicense));
+end;
+
+// Recvrve can't be replaced while it runs. Started by the app (/UPDATE), setup waits for it
+// to end; otherwise it asks.
+function WaitForApp: Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  if HasParam('/UPDATE') then
+  begin
+    for I := 1 to 120 do
+    begin
+      if not CheckForMutexes(RunningMutex) then
+        Exit;
+      Sleep(500);
+    end;
+    Result := not CheckForMutexes(RunningMutex);
+    Exit;
+  end;
+  while CheckForMutexes(RunningMutex) do
+    if SuppressibleMsgBox('Recvrve is running. Close it (every window), then click Retry.',
+      mbError, MB_RETRYCANCEL, IDCANCEL) = IDCANCEL then
+    begin
+      Result := False;
+      Exit;
+    end;
+end;
+
+// The uninstaller of a copy installed for all users by an older setup, or ''.
+function OldMachineUninstaller: String;
+var
+  Value: String;
+begin
+  Result := '';
+  if IsWin64 and RegQueryStringValue(HKLM64, UninstallKey, 'UninstallString', Value) then
+    Result := RemoveQuotes(Value)
+  else if RegQueryStringValue(HKLM32, UninstallKey, 'UninstallString', Value) then
+    Result := RemoveQuotes(Value);
+end;
+
+// Older setups installed for all users in Program Files. That copy goes (its uninstaller
+// leaves saves and settings, which this copy uses too), so there is one Recvrve.
+procedure RemoveOldMachineInstall;
+var
+  Uninstaller: String;
+  ResultCode, I: Integer;
+begin
+  Uninstaller := OldMachineUninstaller;
+  if (Uninstaller = '') or not FileExists(Uninstaller) then
+    Exit;
+  if SuppressibleMsgBox('An older Recvrve is installed for all users (in Program Files). '
+    + 'Recvrve now installs for you alone, so it can update itself; the old copy will be removed '
+    + 'first. Windows asks for permission once. Your saves and settings stay.',
+    mbInformation, MB_OKCANCEL, IDOK) <> IDOK then
+    Exit;
+  ResultCode := 0;
+  if not ShellExec('runas', Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '',
+    SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    SuppressibleMsgBox('The older Recvrve could not be removed. You can uninstall it in '
+      + 'Settings > Apps; this one installs either way.', mbInformation, MB_OK, IDOK);
+    Exit;
+  end;
+  // The uninstaller hands over to a copy of itself and returns early: wait (up to a
+  // minute) for the old copy to be gone.
+  for I := 1 to 120 do
+  begin
+    if OldMachineUninstaller = '' then
+      Exit;
+    Sleep(500);
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if not WaitForApp then
+  begin
+    Result := 'Recvrve is still running. Close it and run the setup again.';
+    Exit;
+  end;
+  RemoveOldMachineInstall;
 end;
